@@ -1,8 +1,9 @@
 // app/api/upload/route.js
-// API route for handling file uploads (Admin & Handicapper only; Manager blocked with 403).
+// API route for handling file uploads (ADMIN only).
 
 import { NextResponse } from "next/server";
 import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { importFile } from "@/lib/import/index.js";
 import db from "@/lib/db";
 import { invalidateServerCache } from "@/lib/serverCache.js";
@@ -10,7 +11,7 @@ import { invalidateServerCache } from "@/lib/serverCache.js";
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    await requireRole(["ADMIN", "HANDICAPPER", "MANAGER"], session);
+    await requireRole(PERMISSIONS.UPLOAD_FILES, session);
 
     const files = await db.uploadedFile.findMany({
       take: 20,
@@ -42,9 +43,9 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    // 1. Enforce RBAC: Admin and Handicapper only; Manager refused with 403
+    // 1. Enforce RBAC: ADMIN only
     const session = await getSession(request);
-    await requireRole(["ADMIN", "HANDICAPPER", "MANAGER"], session);
+    await requireRole(PERMISSIONS.UPLOAD_FILES, session);
 
     // 2. Parse multipart form data
     const formData = await request.formData();

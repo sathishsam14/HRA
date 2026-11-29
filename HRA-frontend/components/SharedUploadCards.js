@@ -11,6 +11,8 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import { useAuth } from "@/lib/AuthContext";
+import { canPerform } from "@/lib/permissions";
 import {
   Upload,
   FileSpreadsheet,
@@ -94,6 +96,9 @@ function formatDisplayDate(dateStr) {
 }
 
 export default function SharedUploadCards({ onUploadSuccess, isHandicapperOrAdmin = true }) {
+  const { user } = useAuth();
+  const canUpload = canPerform(user?.role, "UPLOAD_FILES");
+
   const [cardsState, setCardsState] = useState(() => {
     const initial = {};
     for (const f of UPLOAD_FIELDS) {
@@ -112,8 +117,9 @@ export default function SharedUploadCards({ onUploadSuccess, isHandicapperOrAdmi
   const [masterInfo, setMasterInfo] = useState(null);
   const [globalMessage, setGlobalMessage] = useState(null);
 
-  // Fetch upload status for all file types & local master status
+  // Fetch upload status for all file types & local master status (ADMIN only)
   const refreshStatuses = useCallback(async () => {
+    if (!canUpload) return;
     try {
       const res = await fetch("/api/upload");
       if (res.ok) {
@@ -150,15 +156,17 @@ export default function SharedUploadCards({ onUploadSuccess, isHandicapperOrAdmi
     } catch (err) {
       console.warn("Could not load upload status:", err);
     }
-  }, []);
+  }, [canUpload]);
 
   useEffect(() => {
-    refreshStatuses();
-  }, [refreshStatuses]);
+    if (canUpload) {
+      refreshStatuses();
+    }
+  }, [canUpload, refreshStatuses]);
 
   // Handle direct file upload
   const handleFileChange = async (type, file) => {
-    if (!file || !isHandicapperOrAdmin) return;
+    if (!file || !canUpload || !isHandicapperOrAdmin) return;
 
     setCardsState((prev) => ({
       ...prev,
@@ -220,6 +228,10 @@ export default function SharedUploadCards({ onUploadSuccess, isHandicapperOrAdmi
       });
     }
   };
+
+  if (!canUpload || !isHandicapperOrAdmin) {
+    return null;
+  }
 
   const masterCount = masterInfo?.master_entries || 14082;
   const masterMinDate = masterInfo?.training_info?.min_date || "2021-11-26";

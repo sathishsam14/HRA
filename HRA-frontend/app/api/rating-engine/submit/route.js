@@ -8,6 +8,7 @@ export const revalidate = 0;
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { applyOverride } from "@/lib/rate.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl } from "@/lib/pythonApi";
@@ -15,9 +16,9 @@ import { getStaleRatingsStatus } from "@/lib/rating/staleCheck";
 
 export async function POST(request) {
   try {
-    // 1. Enforce RBAC: Admin and Handicapper only. Manager rejected with 403.
+    // 1. Enforce RBAC: HANDICAPPER only
     const session = await getSession(request);
-    await requireRole(["ADMIN", "HANDICAPPER"], session);
+    await requireRole(PERMISSIONS.SUBMIT_RACE, session);
 
     // 2. Parse request
     const body = await request.json().catch(() => ({}));

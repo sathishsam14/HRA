@@ -4,6 +4,7 @@
 
 import { NextResponse } from "next/server";
 import { jwtVerify } from "jose";
+import { ROLES, getRoutePermission } from "./lib/permissions.js";
 
 const SESSION_COOKIE_NAME = "hra_session";
 
@@ -66,21 +67,32 @@ export async function middleware(request) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // 5. Server-side enforcement: MANAGER is strictly read-only on all write operations
-  // "Manager is read-only. Every write API (upload, decision, submit) must reject MANAGER on the server, not only hide the buttons."
+  // 5. Server-side RBAC enforcement using central permission table (lib/permissions.js)
   const method = request.method.toUpperCase();
   const isWriteMethod = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
 
   if (isWriteMethod && pathname.startsWith("/api/")) {
-    // Allow logout for all roles
-    if (pathname !== "/api/auth/logout" && (session.role === "MANAGER" || session.role === "MANAGER")) {
+    if (pathname !== "/api/auth/logout" && session.role === ROLES.MANAGER) {
       return NextResponse.json(
         {
-          error: "Forbidden: MANAGER role is read-only and cannot perform write operations",
+          error: "Forbidden: Manager role is read-only and cannot perform write operations",
         },
         { status: 403 }
       );
     }
+  }
+
+  const routeRule = getRoutePermission(pathname);
+  if (routeRule && !routeRule.roles.includes(session.role)) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        {
+          error: `Forbidden: Role '${session.role}' is not allowed to access ${routeRule.path} (requires ${routeRule.roles.join(" or ")})`,
+        },
+        { status: 403 }
+      );
+    }
+    return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
   // Root path / redirects to /dashboard when authenticated

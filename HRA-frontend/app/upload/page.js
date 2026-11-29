@@ -5,6 +5,7 @@ import Link from "next/link";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
+import { canPerform } from "@/lib/permissions";
 import SharedUploadCards from "@/components/SharedUploadCards";
 import {
   FileText,
@@ -43,12 +44,13 @@ function formatISTDateTime(dateStr) {
 
 function UploadContent() {
   const { user } = useAuth();
-  const isHandicapperOrAdmin = user?.role === "ADMIN" || user?.role === "HANDICAPPER" || user?.role === "MANAGER";
+  const canUpload = canPerform(user?.role, "UPLOAD_FILES");
 
   const [recentFiles, setRecentFiles] = useState([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
 
   const fetchRecentFiles = useCallback(async () => {
+    if (!canUpload) return;
     try {
       setLoadingFiles(true);
       const res = await fetch("/api/upload");
@@ -61,11 +63,33 @@ function UploadContent() {
     } finally {
       setLoadingFiles(false);
     }
-  }, []);
+  }, [canUpload]);
 
   useEffect(() => {
-    fetchRecentFiles();
-  }, [fetchRecentFiles]);
+    if (canUpload) {
+      fetchRecentFiles();
+    }
+  }, [canUpload, fetchRecentFiles]);
+
+  if (!canUpload) {
+    return (
+      <div className="space-y-4 max-w-3xl">
+        <div className="bg-white rounded-xl border border-[#E2E8F0] p-6">
+          <h1 className="text-lg font-bold text-slate-900">Access Restricted</h1>
+          <p className="text-xs text-slate-500 mt-1">
+            File uploads are available to Admin users only.
+          </p>
+          <Link
+            href="/rating-engine"
+            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition shadow-xs"
+          >
+            <span>Return to Rating Engine</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 max-w-5xl">
@@ -93,7 +117,7 @@ function UploadContent() {
           Files are validated, archived, and passed directly to the Python rating engine.
         </p>
         <SharedUploadCards
-          isHandicapperOrAdmin={isHandicapperOrAdmin}
+          isHandicapperOrAdmin={canUpload}
           onUploadSuccess={() => fetchRecentFiles()}
         />
       </div>

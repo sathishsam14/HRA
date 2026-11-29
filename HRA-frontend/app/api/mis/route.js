@@ -7,7 +7,8 @@ export const revalidate = 0;
 
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getCachedData } from "@/lib/serverCache.js";
 import { getPythonApiUrl } from "@/lib/pythonApi";
 import {
@@ -18,9 +19,7 @@ import {
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.VIEW_MIS, session);
 
     const { searchParams } = new URL(request.url);
     const cacheKey = searchParams.toString() || "default";
@@ -199,8 +198,8 @@ export async function GET(request) {
   } catch (error) {
     console.error("MIS report fetch error:", error);
     return NextResponse.json(
-      { error: "Failed to fetch MIS report records" },
-      { status: 500 }
+      { error: error.message || "Failed to fetch MIS report records" },
+      { status: error.status || 500 }
     );
   }
 }

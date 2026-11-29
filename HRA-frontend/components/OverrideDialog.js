@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { SlidersHorizontal, X, Lock, RotateCcw, Check } from "lucide-react";
+import { canPerform } from "@/lib/permissions";
 
 export default function OverrideDialog({
   isOpen,
@@ -32,7 +33,8 @@ export default function OverrideDialog({
     }
   }, [horse, recRating]);
 
-  if (!isOpen || !horse) return null;
+  const canOverride = canPerform(user?.role, "OVERRIDE_RATING");
+  if (!isOpen || !horse || !canOverride) return null;
 
   const calculatedRating = recRating + offset;
   const totalShift = calculatedRating - currentRating;

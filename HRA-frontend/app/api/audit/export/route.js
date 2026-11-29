@@ -4,7 +4,8 @@
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import db from "@/lib/db";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 
 function formatIST(dateObj) {
   if (!dateObj) return "—";
@@ -27,9 +28,7 @@ function formatIST(dateObj) {
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.EXPORT_REPORTS, session);
 
     const { searchParams } = new URL(request.url);
     const startDate = searchParams.get("startDate");
@@ -129,6 +128,9 @@ export async function GET(request) {
     });
   } catch (error) {
     console.error("Audit export error:", error);
-    return NextResponse.json({ error: "Failed to export audit trail" }, { status: 500 });
+    return NextResponse.json(
+      { error: error.message || "Failed to export audit trail" },
+      { status: error.status || 500 }
+    );
   }
 }

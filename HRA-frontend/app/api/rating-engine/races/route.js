@@ -6,7 +6,8 @@ export const revalidate = 0;
 
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { getCachedData } from "@/lib/serverCache.js";
 import { getPythonApiUrl } from "@/lib/pythonApi";
@@ -20,9 +21,7 @@ import { getStaleRatingsStatus } from "@/lib/rating/staleCheck";
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.VIEW_RATING_ENGINE, session);
 
     const { searchParams } = new URL(request.url);
     const cacheKey = searchParams.toString() || "default";
@@ -368,8 +367,8 @@ export async function GET(request) {
   } catch (error) {
     console.error("Failed to fetch rating engine races:", error);
     return NextResponse.json(
-      { error: "Internal server error while fetching races" },
-      { status: 500 }
+      { error: error.message || "Internal server error while fetching races" },
+      { status: error.status || 500 }
     );
   }
 }

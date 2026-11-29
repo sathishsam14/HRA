@@ -6,13 +6,14 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { applyOverride } from "@/lib/rate.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 
 export async function POST(request) {
   try {
     const session = await getSession(request);
-    await requireRole(["HANDICAPPER"], session);
+    await requireRole(PERMISSIONS.OVERRIDE_RATING, session);
 
     const body = await request.json().catch(() => ({}));
     const { entryId, finalChange, reason } = body;

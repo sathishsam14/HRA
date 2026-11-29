@@ -5,15 +5,14 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getPythonApiUrl } from "@/lib/pythonApi";
 
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.VIEW_RATING_ENGINE, session);
 
     const res = await fetch(`${getPythonApiUrl()}/api/model-info`, { cache: "no-store" });
     if (!res.ok) {
@@ -27,9 +26,10 @@ export async function GET(request) {
     return NextResponse.json(data);
   } catch (error) {
     console.error("Failed to fetch Python model-info:", error);
+    const status = error.status || 502;
     return NextResponse.json(
-      { success: false, master_data_loaded: false },
-      { status: 502 }
+      { success: false, master_data_loaded: false, error: error.message || "Failed to fetch model info" },
+      { status }
     );
   }
 }
