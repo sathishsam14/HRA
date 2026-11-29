@@ -11,6 +11,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
+import { formatRoleLabel, ROLES } from "@/lib/permissions";
 import Pill from "@/components/Pill";
 
 const MENU_ITEMS = [
@@ -100,11 +101,11 @@ export default function Sidebar() {
             </div>
           </div>
           <Pill
-            variant={user?.role === "Admin" ? "navy" : "grey"}
+            variant={user?.role === ROLES.ADMIN ? "navy" : "grey"}
             size="sm"
             className="!text-[10px] !px-2 !py-0.5 border-white/20 bg-white/15 text-white"
           >
-            {user?.role || "Admin"}
+            {formatRoleLabel(user?.role)}
           </Pill>
         </div>
 

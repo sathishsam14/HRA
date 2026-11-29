@@ -6,7 +6,8 @@
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import db from "@/lib/db";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { getPythonApiUrl } from "@/lib/pythonApi";
 import {
@@ -17,9 +18,7 @@ import {
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.EXPORT_REPORTS, session);
 
     const { searchParams } = new URL(request.url);
     const raceIdParam = searchParams.get("raceId");
@@ -271,8 +270,8 @@ export async function GET(request) {
   } catch (error) {
     console.error("Failed to export Excel ratings:", error);
     return NextResponse.json(
-      { error: "Internal server error while exporting Excel" },
-      { status: 500 }
+      { error: error.message || "Internal server error while exporting Excel" },
+      { status: error.status || 500 }
     );
   }
 }

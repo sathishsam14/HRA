@@ -6,13 +6,14 @@ export const revalidate = 0;
 
 import { NextResponse } from "next/server";
 import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { rateMeeting } from "@/lib/rate";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 
 export async function POST(request) {
   try {
     const session = await getSession(request);
-    await requireRole(["ADMIN", "HANDICAPPER"], session);
+    await requireRole(PERMISSIONS.GENERATE_RATINGS, session);
 
     const result = await rateMeeting(null, session?.id ?? null);
     invalidateServerCache();

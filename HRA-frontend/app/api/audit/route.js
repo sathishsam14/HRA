@@ -3,7 +3,8 @@
 
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 
 function formatIST(dateObj) {
   if (!dateObj) return "—";
@@ -33,9 +34,7 @@ function formatDateOnly(dateObj) {
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.VIEW_AUDIT, session);
 
     const { searchParams } = new URL(request.url);
     const startDate = searchParams.get("startDate");
@@ -261,7 +260,10 @@ export async function GET(request) {
     });
   } catch (error) {
     console.error("Audit log fetch error:", error);
-    return NextResponse.json({ error: "Failed to fetch audit log records" }, { status: 500 });
+    return NextResponse.json(
+      { error: error.message || "Failed to fetch audit log records" },
+      { status: error.status || 500 }
+    );
   }
 }
 

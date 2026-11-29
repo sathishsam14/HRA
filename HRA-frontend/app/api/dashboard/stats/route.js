@@ -4,16 +4,15 @@
 
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getCachedData } from "@/lib/serverCache.js";
 import { getPythonApiUrl } from "@/lib/pythonApi";
 
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.VIEW_DASHBOARD, session);
 
     const payload = await getCachedData("dashboard_stats", "main", async () => {
       // 1. KPI Counts
@@ -32,11 +31,10 @@ export async function GET(request) {
         // B. Races reviewed
         db.race.count({ where: { status: "REVIEWED" } }),
 
-        // C. Horses needing the Handicapper
-        db.rating.count({
+        // C. Horses needing the Handicapper (entries in OPEN / unconfirmed races)
+        db.raceEntry.count({
           where: {
-            status: "NEEDS_HANDICAPPER",
-            entry: { race: { status: "OPEN" } },
+            race: { status: "OPEN" },
           },
         }),
 
@@ -165,8 +163,8 @@ export async function GET(request) {
   } catch (error) {
     console.error("Dashboard stats error:", error);
     return NextResponse.json(
-      { error: "Failed to load dashboard statistics" },
-      { status: 500 }
+      { error: error.message || "Failed to load dashboard statistics" },
+      { status: error.status || 500 }
     );
   }
 }

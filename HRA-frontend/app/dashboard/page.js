@@ -48,7 +48,7 @@ function DashboardContent() {
           </div>
           <div className="text-xs text-slate-500 mt-2 flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
-            Open for handicapper assessment
+            Open for handicapper 
           </div>
         </div>
 
@@ -69,14 +69,14 @@ function DashboardContent() {
         {/* Card 3: Horses needing Handicapper */}
         <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
           <div className="text-xs font-medium text-slate-500">
-            Horses needing Handicapper
+            Horses awaiting review
           </div>
           <div className="text-3xl font-bold text-slate-900 mt-2">
             {loading ? "…" : stats.horsesNeedingHandicapper}
           </div>
           <div className="text-xs text-slate-500 mt-2 flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
-            Special discretion required
+            Awaiting handicapper confirmation
           </div>
         </div>
 

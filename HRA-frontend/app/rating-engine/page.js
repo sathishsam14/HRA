@@ -8,6 +8,7 @@ import AppShell from "@/components/AppShell";
 import OverrideDialog from "@/components/OverrideDialog";
 import SharedUploadCards from "@/components/SharedUploadCards";
 import { useAuth } from "@/lib/AuthContext";
+import { canPerform, ROLES } from "@/lib/permissions";
 import {
   FileText,
   FileSpreadsheet,
@@ -92,10 +93,11 @@ function RatingEngineContent() {
   const initialRaceParam = searchParams.get("race");
 
   const { user } = useAuth();
-  const isHandicapper = user?.role === "HANDICAPPER";
-  const isHandicapperOrAdmin = user?.role === "HANDICAPPER" || user?.role === "ADMIN";
-  const canUpload = user?.role === "HANDICAPPER" || user?.role === "ADMIN" || user?.role === "MANAGER";
-  const isManager = user?.role === "MANAGER";
+  const canUpload = canPerform(user?.role, "UPLOAD_FILES");
+  const canOverride = canPerform(user?.role, "OVERRIDE_RATING");
+  const canSubmit = canPerform(user?.role, "SUBMIT_RACE");
+  const canGenerate = canPerform(user?.role, "GENERATE_RATINGS");
+  const isManager = user?.role === ROLES.MANAGER;
 
   // Filter state
   const [venueFilter, setVenueFilter] = useState("ALL");
@@ -209,8 +211,9 @@ function RatingEngineContent() {
     },
   });
 
-  // Check existing upload records on mount and after uploads
+  // Check existing upload records on mount and after uploads (ADMIN only)
   const checkExistingUploads = useCallback(async () => {
+    if (!canUpload) return;
     try {
       const res = await fetch("/api/upload");
       if (res.ok) {
@@ -250,11 +253,13 @@ function RatingEngineContent() {
     } catch (err) {
       console.warn("Could not check uploaded files status:", err);
     }
-  }, []);
+  }, [canUpload]);
 
   useEffect(() => {
-    checkExistingUploads();
-  }, [checkExistingUploads]);
+    if (canUpload) {
+      checkExistingUploads();
+    }
+  }, [canUpload, checkExistingUploads]);
 
   // Handle direct file upload from race day cards and trigger auto-rating
   const handleCardFileUpload = async (fileType, file) => {
@@ -599,7 +604,7 @@ function RatingEngineContent() {
 
   // Handler for Generate Rating button: calls Python ML backend for the race(s)
   const handleGenerateRating = async () => {
-    if (isGenerateDisabled) return;
+    if (isGenerateDisabled || !canGenerate) return;
 
     try {
       setGeneratingRating(true);
@@ -658,7 +663,7 @@ function RatingEngineContent() {
 
   // Handle override save with immediate database persistence and audit logging
   const handleSaveOverride = async (overrideData) => {
-    if (!overrideModalHorse) return;
+    if (!overrideModalHorse || !canOverride) return;
 
     try {
       const res = await fetch("/api/rating-engine/override", {
@@ -707,7 +712,7 @@ function RatingEngineContent() {
   const handleSubmitRace = async (raceIdToSubmit) => {
     const targetId = raceIdToSubmit || (selectedRaceId !== "ALL" ? selectedRaceId : targetConfirmRaceId || currentRace?.id);
     const raceObj = races.find((r) => r.id === targetId);
-    if (!raceObj || raceObj.status === "REVIEWED" || !isHandicapperOrAdmin) return;
+    if (!raceObj || raceObj.status === "REVIEWED" || !canSubmit) return;
 
     const horsesForThisRace = currentHorses.filter((h) => h.raceNo === raceObj.raceNo && h.raceDate === raceObj.raceDate);
 
@@ -943,7 +948,7 @@ function RatingEngineContent() {
         </div>
 
         <div className="flex items-center gap-3">
-          {isHandicapperOrAdmin && (
+          {canGenerate && (
             <button
               onClick={handleGenerateRating}
               disabled={isGenerateDisabled}
@@ -984,25 +989,27 @@ function RatingEngineContent() {
         </div>
       </div>
 
-      {/* 1. Files for this race day Card (ONE single column, exactly 6 fields via SharedUploadCards) */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-[#EEF2F6]">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Files for this race day
-            </h2>
+      {/* 1. Files for this race day Card (ADMIN only — hidden for HANDICAPPER and MANAGER) */}
+      {canUpload && (
+        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-[#EEF2F6]">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Files for this race day
+              </h2>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <SharedUploadCards
+              isHandicapperOrAdmin={canUpload}
+              onUploadSuccess={() => {
+                loadRaces();
+              }}
+            />
           </div>
         </div>
-
-        <div className="mt-5">
-          <SharedUploadCards
-            isHandicapperOrAdmin={canUpload}
-            onUploadSuccess={() => {
-              loadRaces();
-            }}
-          />
-        </div>
-      </div>
+      )}
 
       {/* Stale Ratings Notice */}
       {ratingsStale && races.length > 0 && (
@@ -1010,7 +1017,10 @@ function RatingEngineContent() {
           <div className="flex items-center gap-3 text-xs text-amber-900">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
-              <strong>Ratings are out of date:</strong> A new Current Race or report file was uploaded after the last Generate Rating. Click <strong>Generate Rating</strong> to update recommendations before submitting.
+              <strong>Ratings are out of date:</strong> A new Current Race or report file was uploaded after the last Generate Rating.
+              {canGenerate ? (
+                <> Click <strong>Generate Rating</strong> to update recommendations{canSubmit ? " before submitting" : ""}.</>
+              ) : null}
             </span>
           </div>
         </div>
@@ -1309,15 +1319,17 @@ function RatingEngineContent() {
                 <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
                   REPORT REMARKS
                 </th>
-                <th className="px-4 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right">
-                  ACTION
-                </th>
+                {canOverride && (
+                  <th className="px-4 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right">
+                    ACTION
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEF2F6]">
               {loading ? (
                 <tr>
-                  <td colSpan={14} className="px-4 py-12 text-center text-xs text-slate-500">
+                  <td colSpan={canOverride ? 14 : 13} className="px-4 py-12 text-center text-xs text-slate-500">
                     <div className="flex items-center justify-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
                       <span>Loading race horses...</span>
@@ -1326,7 +1338,7 @@ function RatingEngineContent() {
                 </tr>
               ) : error ? (
                 <tr>
-                  <td colSpan={14} className="px-5 py-12 text-center text-slate-500">
+                  <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
                     <p className="text-sm font-semibold text-red-600">{error}</p>
                     <button
                       type="button"
@@ -1339,15 +1351,19 @@ function RatingEngineContent() {
                 </tr>
               ) : currentHorses.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="px-5 py-12 text-center text-slate-500">
+                  <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
                     <p className="text-sm font-semibold text-slate-700">
                       {races.length === 0
-                        ? "No current races. Upload a race file."
+                        ? canUpload
+                          ? "No current races. Upload a race file."
+                          : "No current races available."
                         : "No horse data found for this race."}
                     </p>
                     <p className="text-xs text-slate-400 mt-1">
                       {races.length === 0
-                        ? "Upload a Current Race Excel file above to begin auto-rating."
+                        ? canUpload
+                          ? "Upload a Current Race Excel file above to begin auto-rating."
+                          : "Waiting for an Admin to upload a Current Race file."
                         : "Please select another race from the filters above."}
                     </p>
                   </td>
@@ -1463,36 +1479,36 @@ function RatingEngineContent() {
                           <span className="text-slate-400">None</span>
                         )}
                       </td>
-                      {/* Action (Only Override for Handicapper; No keep option; No edit after override) */}
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {isHandicapper && !isRaceReviewed ? (
-                          <div className="flex items-center justify-end">
-                            {isOverridden ? (
-                              <span
-                                className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 cursor-default"
-                                title="Rating already overridden by Handicapper (No edit option)"
-                              >
-                                Overridden
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setOverrideModalHorse(h);
-                                }}
-                                className="px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-50 text-[#2563EB] hover:bg-blue-100 border border-blue-200 transition cursor-pointer"
-                              >
-                                Override
-                              </button>
-                            )}
-                          </div>
-                        ) : isRaceReviewed ? (
-                          <span className="text-xs text-slate-400 italic">Locked</span>
-                        ) : (
-                          <span className="text-xs text-slate-400">—</span>
-                        )}
-                      </td>
+                      {/* Action (Override visible to HANDICAPPER only; completely hidden for ADMIN and MANAGER) */}
+                      {canOverride && (
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {!isRaceReviewed ? (
+                            <div className="flex items-center justify-end">
+                              {isOverridden ? (
+                                <span
+                                  className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 cursor-default"
+                                  title="Rating already overridden by Handicapper (No edit option)"
+                                >
+                                  Overridden
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOverrideModalHorse(h);
+                                  }}
+                                  className="px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-50 text-[#2563EB] hover:bg-blue-100 border border-blue-200 transition cursor-pointer"
+                                >
+                                  Override
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400 italic">Locked</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -1781,7 +1797,7 @@ function RatingEngineContent() {
           </div>
         </div>
 
-        {isHandicapperOrAdmin && (
+        {canSubmit && (
           <div className="flex items-center gap-3">
             {races.length > 0 && (
               <div className="flex items-center gap-2 text-xs">
@@ -1833,8 +1849,8 @@ function RatingEngineContent() {
         )}
       </div>
 
-      {/* Override Dialog Modal */}
-      {overrideModalHorse && (
+      {/* Override Dialog Modal (HANDICAPPER only) */}
+      {canOverride && overrideModalHorse && (
         <OverrideDialog
           isOpen={!!overrideModalHorse}
           onClose={() => setOverrideModalHorse(null)}

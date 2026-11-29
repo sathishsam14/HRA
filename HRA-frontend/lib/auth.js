@@ -4,6 +4,9 @@
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import { ROLES, canPerform, PERMISSIONS } from "./permissions.js";
+
+export { PERMISSIONS, ROLES, canPerform };
 
 export const SESSION_COOKIE_NAME = "hra_session";
 export const SESSION_EXPIRY_SECONDS = 8 * 60 * 60; // 8 hours (BRD / rule requirement)
@@ -139,8 +142,8 @@ export async function assertWritePermission(session = null) {
     throw err;
   }
 
-  if (currentSession.role === "MANAGER" || currentSession.role === "MANAGER") {
-    const err = new Error("Forbidden: MANAGER role is read-only and cannot perform write operations");
+  if (currentSession.role === ROLES.MANAGER) {
+    const err = new Error("Forbidden: Manager role is read-only and cannot perform write operations");
     err.status = 403;
     throw err;
   }

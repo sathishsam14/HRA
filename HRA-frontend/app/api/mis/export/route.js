@@ -7,7 +7,8 @@ export const revalidate = 0;
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import db from "@/lib/db";
-import { getSession } from "@/lib/auth";
+import { getSession, requireRole } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getPythonApiUrl } from "@/lib/pythonApi";
 import {
   fetchReportEvidenceMap,
@@ -17,9 +18,7 @@ import {
 export async function GET(request) {
   try {
     const session = await getSession(request);
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    await requireRole(PERMISSIONS.EXPORT_REPORTS, session);
 
     const { searchParams } = new URL(request.url);
     const venue = searchParams.get("venue");
@@ -241,6 +240,9 @@ export async function GET(request) {
     });
   } catch (error) {
     console.error("MIS Excel export error:", error);
-    return NextResponse.json({ error: "Failed to export MIS report" }, { status: 500 });
+    return NextResponse.json(
+      { error: error.message || "Failed to export MIS report" },
+      { status: error.status || 500 }
+    );
   }
 }
