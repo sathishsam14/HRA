@@ -37,6 +37,12 @@ from btc_rating_model import (
     RatingModel,
     justify,
 )
+from columns import (
+    STANDARD_BSM_COLUMNS,
+    STANDARD_BWM_COLUMNS,
+    read_bsm_standard_df,
+    read_bwm_standard_df,
+)
 
 app = FastAPI(title="BTC Rating Engine Backend", version="1.0.0")
 
@@ -102,11 +108,13 @@ def get_horse_run_dates_lookup() -> Dict[str, List[pd.Timestamp]]:
     global _history_bsm_cache
     with _history_cache_lock:
         if _history_bsm_cache is None and os.path.exists(DEFAULT_BSM_PATH):
-            bsm_df = load_bsm(DEFAULT_BSM_PATH)
+            bsm_df = read_bsm_standard_df(DEFAULT_BSM_PATH)
+            bsm_df["d"] = pd.to_datetime(bsm_df[STANDARD_BSM_COLUMNS[1]], format="%d/%m/%Y", errors="coerce")
+            horse_col = STANDARD_BSM_COLUMNS[8]
             lookup: Dict[str, List[pd.Timestamp]] = {}
             if bsm_df is not None and not bsm_df.empty:
-                for _, row in bsm_df[["horse", "d"]].dropna(subset=["horse", "d"]).iterrows():
-                    h_key = str(row["horse"]).strip().upper()
+                for _, row in bsm_df[[horse_col, "d"]].dropna(subset=[horse_col, "d"]).iterrows():
+                    h_key = str(row[horse_col]).strip().upper()
                     if h_key:
                         lookup.setdefault(h_key, []).append(pd.Timestamp(row["d"]).normalize())
                 for h_key in lookup:
@@ -132,10 +140,10 @@ def get_model_file_sha256() -> str:
 
 
 def validate_bsm_file(path: str):
-    """Validates BSM.xlsx structure BEFORE calling client's load_bsm()."""
-    expected_cols = 22
+    """Validates BSM.xlsx structure by position (22 columns) and standard mapping BEFORE load_bsm()."""
+    expected_cols = len(STANDARD_BSM_COLUMNS)
     try:
-        b = pd.read_excel(path)
+        b = read_bsm_standard_df(path)
     except Exception as e:
         raise ValueError(f"Corrupted Excel file: unable to read workbook from {path} ({e})")
 
@@ -147,13 +155,13 @@ def validate_bsm_file(path: str):
             f"Corrupted file: expected {expected_cols} columns in BSM, but file has {b.shape[1]}"
         )
 
-    parsed_dates = pd.to_datetime(b.iloc[:, 1], format="%d/%m/%Y", errors="coerce")
+    parsed_dates = pd.to_datetime(b[STANDARD_BSM_COLUMNS[1]], format="%d/%m/%Y", errors="coerce")
     if parsed_dates.isna().all():
-        raise ValueError("Corrupted file: no valid dd/mm/yyyy race dates found in 'date' column.")
+        raise ValueError("Corrupted file: no valid dd/mm/yyyy race dates found in 'racedate' column.")
 
 
 def validate_bwm_file(path: str):
-    """Validates BWM.xlsx structure BEFORE calling client's load_bwm()."""
+    """Validates BWM.xlsx structure (standard 21 columns or legacy fallback) BEFORE load_bwm()."""
     required = [
         "racedate", "raceseason", "racecat", "raceno", "distance",
         "currat", "HorseName", "horswgt", "shoe", "startstall",
@@ -161,12 +169,17 @@ def validate_bwm_file(path: str):
         "pent", "Railing Position",
     ]
     try:
-        w = pd.read_excel(path)
+        w = read_bwm_standard_df(path)
     except Exception as e:
         raise ValueError(f"Corrupted Excel file: unable to read workbook from {path} ({e})")
 
     if w.empty:
         raise ValueError(f"Corrupted or empty file: no rows found in {path}")
+
+    if w.shape[1] == len(STANDARD_BWM_COLUMNS):
+        if w["HorseName"].isna().all():
+            raise ValueError("Corrupted file: missing or empty 'HorseName' column.")
+        return
 
     missing = [c for c in required if c not in w.columns]
     if missing:
@@ -682,14 +695,14 @@ def sync_confirmed_race(payload: Dict[str, Any]):
 
 
 def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
-    """Reads all 22 columns of DEFAULT_BSM_PATH and caches formatted MIS rows in memory."""
+    """Reads all 22 columns of DEFAULT_BSM_PATH by position onto STANDARD_BSM_COLUMNS and caches MIS rows in memory."""
     global _cached_raw_bsm_rows
     if _cached_raw_bsm_rows is not None:
         return _cached_raw_bsm_rows
     if not os.path.exists(DEFAULT_BSM_PATH):
         return []
 
-    df = pd.read_excel(DEFAULT_BSM_PATH)
+    df = read_bsm_standard_df(DEFAULT_BSM_PATH)
     if df.empty:
         _cached_raw_bsm_rows = []
         return _cached_raw_bsm_rows
@@ -709,61 +722,68 @@ def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
         except Exception:
             return None
 
+    # Standard column names from columns.py (mapped by position first in read_bsm_standard_df)
+    (
+        c_venue, c_date, c_season, c_cat, c_rno, c_card, c_dist, c_currat,
+        c_horse, c_hw, c_shoe, c_gate, c_wdecl, c_jockey, c_wcar, c_place,
+        c_timing, c_verdict, c_chg, c_trainer, c_pent, c_rail,
+    ) = STANDARD_BSM_COLUMNS
+
     rows = []
     for idx, row in df.iterrows():
-        raw_date = row.get("Race Date")
+        raw_date = row.get(c_date)
         dt = pd.to_datetime(raw_date, format="%d/%m/%Y", errors="coerce")
         if pd.isna(dt):
             dt = pd.to_datetime(raw_date, errors="coerce")
         iso_date = dt.strftime("%Y-%m-%d") if pd.notna(dt) else "—"
         fmt_date = dt.strftime("%d %b %Y") if pd.notna(dt) else s(raw_date)
 
-        cat = s(row.get("Race Category"))
+        cat = s(row.get(c_cat))
         is_terms = bool(re.search(r"TERMS|MAIDEN|CLASSIC|SWEEPSTAKES|DERBY|OAKS|GUINEAS|CUP|TROPHY|MILLION|PLATE|STAKES|2YO|3YO|4YO|3Y&O|4Y&O", cat, re.I))
         r_type = "TERMS" if is_terms else "HANDICAP"
 
-        cur_rat_num = to_num(row.get("Current Rating"))
+        cur_rat_num = to_num(row.get(c_currat))
         cur_rat_val = None if cur_rat_num is None else int(cur_rat_num)
-        chg_num = to_num(row.get("Change Rating"))
+        chg_num = to_num(row.get(c_chg))
         chg_val = None if (chg_num is None or chg_num < -100) else int(chg_num)
         final_rat_val = (cur_rat_val + chg_val) if (cur_rat_val is not None and chg_val is not None) else cur_rat_val
 
-        dist_num = to_num(row.get("Distance"))
-        hw_num = to_num(row.get("Horse Weight"))
-        wd_num = to_num(row.get("Weight Declare"))
-        wc_num = to_num(row.get("Weight Carried"))
-        sg_num = to_num(row.get("Start Gate"))
-        pl_num = to_num(row.get("Placing"))
-        card_num = to_num(row.get("Card No"))
-        rno_num = to_num(row.get("Race No"))
-        pent_num = to_num(row.get("Penetrometer  Reading", row.get("Penetrometer Reading")))
+        dist_num = to_num(row.get(c_dist))
+        hw_num = to_num(row.get(c_hw))
+        wd_num = to_num(row.get(c_wdecl))
+        wc_num = to_num(row.get(c_wcar))
+        sg_num = to_num(row.get(c_gate))
+        pl_num = to_num(row.get(c_place))
+        card_num = to_num(row.get(c_card))
+        rno_num = to_num(row.get(c_rno))
+        pent_num = to_num(row.get(c_pent))
 
         rows.append({
             "id": f"bsm_{idx}",
             "isMaster": True,
-            "venue": s(row.get("Venue")),
+            "venue": s(row.get(c_venue)),
             "raceDate": iso_date,
             "raceDateFormatted": fmt_date,
-            "raceSeason": s(row.get("Race Season")),
+            "raceSeason": s(row.get(c_season)),
             "raceType": r_type,
             "raceCategory": cat,
-            "raceNo": int(rno_num) if rno_num is not None else s(row.get("Race No")),
-            "cardNo": int(card_num) if card_num is not None else s(row.get("Card No")),
-            "distance": f"{int(dist_num)} m" if dist_num is not None else s(row.get("Distance")),
+            "raceNo": int(rno_num) if rno_num is not None else s(row.get(c_rno)),
+            "cardNo": int(card_num) if card_num is not None else s(row.get(c_card)),
+            "distance": f"{int(dist_num)} m" if dist_num is not None else s(row.get(c_dist)),
             "currentRating": cur_rat_val if cur_rat_val is not None else "—",
-            "horseName": s(row.get("Horse Name")),
-            "horseWeight": f"{hw_num} kg" if hw_num is not None else s(row.get("Horse Weight")),
-            "shoes": s(row.get("Shoes")),
-            "startGate": int(sg_num) if sg_num is not None else s(row.get("Start Gate")),
-            "weightDeclare": f"{wd_num} kg" if wd_num is not None else s(row.get("Weight Declare")),
-            "jockey": s(row.get("Jockey")),
-            "weightCarried": f"{wc_num} kg" if wc_num is not None else s(row.get("Weight Carried")),
-            "placing": int(pl_num) if pl_num is not None else s(row.get("Placing")),
-            "timing": s(row.get("Timing")),
-            "verdict": s(row.get("Verdict")),
-            "trainer": s(row.get("Trainer")),
-            "penetrometer": pent_num if pent_num is not None else s(row.get("Penetrometer  Reading", row.get("Penetrometer Reading"))),
-            "railing": s(row.get("Railing Position")),
+            "horseName": s(row.get(c_horse)),
+            "horseWeight": f"{hw_num} kg" if hw_num is not None else s(row.get(c_hw)),
+            "shoes": s(row.get(c_shoe)),
+            "startGate": int(sg_num) if sg_num is not None else s(row.get(c_gate)),
+            "weightDeclare": f"{wd_num} kg" if wd_num is not None else s(row.get(c_wdecl)),
+            "jockey": s(row.get(c_jockey)),
+            "weightCarried": f"{wc_num} kg" if wc_num is not None else s(row.get(c_wcar)),
+            "placing": int(pl_num) if pl_num is not None else s(row.get(c_place)),
+            "timing": s(row.get(c_timing)),
+            "verdict": s(row.get(c_verdict)),
+            "trainer": s(row.get(c_trainer)),
+            "penetrometer": pent_num if pent_num is not None else s(row.get(c_pent)),
+            "railing": s(row.get(c_rail)),
             "starterReport": "—",
             "veterinaryReport": "—",
             "incidentReport": "—",

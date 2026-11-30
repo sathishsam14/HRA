@@ -1,5 +1,14 @@
 // lib/import/aliases.js
 // Header aliases for Excel imports in HRA (Horse Rating Automation).
+// Uses standard BSM/BWM column names from lib/import/columns.js first, with old names as fallbacks.
+
+import {
+  STANDARD_BSM_COLUMNS,
+  STANDARD_BWM_COLUMNS,
+  OLD_BSM_COLUMNS,
+  BSM_POSITIONAL_KEYS,
+  BWM_POSITIONAL_KEYS,
+} from "./columns.js";
 
 export function normalizeHeader(h) {
   return String(h ?? "")
@@ -8,28 +17,29 @@ export function normalizeHeader(h) {
     .replace(/\s+/g, " ");
 }
 
-export const HEADER_ALIASES = {
-  venue: ["venue", "race venue"],
-  raceDate: ["race date", "date", "racedate", "date of race"],
-  raceCategory: ["race category", "category", "race class", "class", "racecat", "race cat"],
-  raceNo: ["race no", "race no.", "race number", "raceno", "race #"],
-  cardNo: ["card no", "card no.", "card number", "cardno"],
-  distance: ["distance", "dist", "race distance"],
-  currentRating: ["current rating", "rating", "curr rating", "cur rating", "currentrating", "currat", "cur rat"],
-  horseName: ["horse name", "horse", "horsename", "name of horse", "horse reference"],
-  horseWeight: ["horse weight", "horse wt", "horse weight (kgs)", "horse wt.", "horswgt", "hors wgt"],
-  shoes: ["shoes", "shoeing", "eqp", "shoe"],
-  startGate: ["start gate", "gate", "draw", "starting gate", "startstall", "start stall", "stall"],
-  weightDeclare: ["weight declare", "weight declared", "wt declare", "wt dec"],
-  jockey: ["jockey", "jockey name"],
-  weightCarried: ["weight carried", "weight/cr.", "weight cr", "wt carried", "wt cr", "weightcd", "weight cd"],
-  placing: ["placing", "place", "rank", "finish position", "finishing position"],
-  timing: ["timing", "time", "time (secs)", "time in sec"],
-  verdict: ["verdict", "verdict/length", "length diff", "lng diff.", "margin", "lengths"],
-  trainer: ["trainer", "trainer name"],
-  penetrometer: ["penetrometer reading", "penetrometer", "penetro.", "penetrometer reading", "pent"],
-  railing: ["railing position", "railing", "false rails"],
-  season: ["race season", "season", "raceseason"],
+const FALLBACK_ALIASES = {
+  venue: ["race venue"],
+  raceDate: ["date", "date of race"],
+  season: ["season"],
+  raceCategory: ["category", "race class", "class", "race cat"],
+  raceNo: ["race no.", "race number", "race #"],
+  cardNo: ["card no.", "card number"],
+  distance: ["dist", "race distance"],
+  currentRating: ["rating", "curr rating", "cur rating", "currentrating", "cur rat"],
+  horseName: ["horse", "name of horse", "horse reference"],
+  horseWeight: ["horse wt", "horse weight (kgs)", "horse wt.", "hors wgt"],
+  shoes: ["shoeing", "eqp"],
+  startGate: ["gate", "draw", "starting gate", "start stall", "stall"],
+  weightDeclare: ["weight declared", "wt declare", "wt dec"],
+  jockey: ["jockey name"],
+  weightCarried: ["weight/cr.", "weight cr", "wt carried", "wt cr", "weight cd"],
+  placing: ["place", "rank", "finish position", "finishing position"],
+  timing: ["time", "time (secs)", "time in sec"],
+  verdict: ["verdict/length", "length diff", "lng diff.", "margin", "lengths"],
+  changeRating: ["rating change", "change in rating"],
+  trainer: ["trainer name"],
+  penetrometer: ["penetrometer", "penetro.", "penetrometer reading"],
+  railing: ["railing", "false rails"],
   previousRuns: [
     "number of previous runs",
     "no.of previous races performed",
@@ -39,7 +49,6 @@ export const HEADER_ALIASES = {
     "previousruns",
   ],
   sexCategory: ["sex category", "sex", "gender", "sex/category"],
-  changeRating: ["change rating", "rating change", "change in rating"],
   starterRemark: ["starter remarks", "starter remark", "starter report", "starter obs", "starter"],
   veterinaryRemark: [
     "veterinary remarks",
@@ -53,6 +62,32 @@ export const HEADER_ALIASES = {
   remark: ["remark", "remarks", "observation", "report", "details"],
   active: ["active", "status"],
 };
+
+function buildHeaderAliases() {
+  const aliases = {};
+  const addAlias = (key, rawName) => {
+    const norm = normalizeHeader(rawName);
+    if (!norm) return;
+    if (!aliases[key]) aliases[key] = [];
+    if (!aliases[key].includes(norm)) aliases[key].push(norm);
+  };
+
+  // 1. Standard BSM (22) and BWM (21) names first
+  STANDARD_BSM_COLUMNS.forEach((col, i) => addAlias(BSM_POSITIONAL_KEYS[i], col));
+  STANDARD_BWM_COLUMNS.forEach((col, i) => addAlias(BWM_POSITIONAL_KEYS[i], col));
+
+  // 2. Old BSM/BWM column names as fallbacks
+  OLD_BSM_COLUMNS.forEach((col, i) => addAlias(BSM_POSITIONAL_KEYS[i], col));
+
+  // 3. Additional fallback variants and non-BSM fields
+  for (const [key, list] of Object.entries(FALLBACK_ALIASES)) {
+    for (const item of list) addAlias(key, item);
+  }
+
+  return aliases;
+}
+
+export const HEADER_ALIASES = buildHeaderAliases();
 
 export function matchHeaderKey(rawHeader) {
   const norm = normalizeHeader(rawHeader);
