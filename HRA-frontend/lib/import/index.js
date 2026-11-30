@@ -15,6 +15,10 @@ import { raceType } from "../rate.js";
 import { rateMeeting, reRateAllOpenRaces } from "../rate.js";
 import { getPythonApiUrl } from "../pythonApi.js";
 import { normalizeHeader, HEADER_ALIASES, matchHeaderKey } from "./aliases.js";
+import {
+  BSM_POSITIONAL_KEYS,
+  BWM_POSITIONAL_KEYS,
+} from "./columns.js";
 import { saveRaceExtras, getEntryKey } from "../rating/raceExtras.js";
 
 export { normalizeHeader, HEADER_ALIASES, matchHeaderKey };
@@ -201,16 +205,82 @@ async function extractWorkbookSheets(buffer) {
   }
 }
 
-// ─── Streaming Excel Rows Parser (.xlsx, .xls) ────────────────────────────────
-// Reads ONLY the first sheet by position in the workbook. Ignores all other sheets.
+// ─── Header Selection Helpers ────────────────────────────────────────────────
 
-async function parseExcelRows(buffer) {
+function detectHeaderMapFromRow(cellValues, fileType) {
+  const detected = {};
+  let matchedCount = 0;
+  const nonEmptyCols = [];
+
+  for (const [colStr, val] of Object.entries(cellValues)) {
+    const colNumber = parseInt(colStr, 10);
+    if (val !== null && val !== undefined && String(val).trim() !== "") {
+      nonEmptyCols.push(colNumber);
+    }
+    const key = matchHeaderKey(val);
+    if (key) {
+      detected[colNumber] = key;
+      matchedCount++;
+    }
+  }
+
+  nonEmptyCols.sort((a, b) => a - b);
+
+  // Positional mapping support for standard 21-col BWM (Current Race) and 22-col BSM (Master)
+  if (nonEmptyCols.length === BSM_POSITIONAL_KEYS.length) {
+    if (fileType !== "RACE" || matchedCount >= 2 || nonEmptyCols[0] === 1) {
+      nonEmptyCols.forEach((colNumber, idx) => {
+        if (!detected[colNumber]) {
+          detected[colNumber] = BSM_POSITIONAL_KEYS[idx];
+        }
+      });
+      return detected;
+    }
+  } else if (nonEmptyCols.length === BWM_POSITIONAL_KEYS.length) {
+    if (fileType === "RACE" || matchedCount >= 2) {
+      nonEmptyCols.forEach((colNumber, idx) => {
+        if (!detected[colNumber]) {
+          detected[colNumber] = BWM_POSITIONAL_KEYS[idx];
+        }
+      });
+      return detected;
+    }
+  }
+
+  return matchedCount >= 2 ? detected : null;
+}
+
+function buildRowFromCells(cellValues, headerMap, rowNumber) {
+  let hasData = false;
+  const rowData = {};
+  const rawData = {};
+  for (const [colStr, val] of Object.entries(cellValues)) {
+    const colNumber = parseInt(colStr, 10);
+    const key = headerMap[colNumber];
+    if (val !== null && val !== undefined && String(val).trim() !== "") {
+      hasData = true;
+    }
+    if (key) {
+      rowData[key] = val;
+      rawData[key] = val;
+    }
+  }
+  return hasData ? { rowNumber, data: rowData, raw: rawData } : null;
+}
+
+// ─── Streaming Excel Rows Parser (.xlsx, .xls) ────────────────────────────────
+// Reads only worksheet index 0, matching btc_rating_model.load_bsm/load_bwm.
+
+async function parseExcelRows(buffer, fileType = "RACE", fileName = "") {
   const sharedStrings = await extractSharedStrings(buffer);
   const sheets = await extractWorkbookSheets(buffer);
-  const targetSheet = sheets.length > 0 ? sheets[0] : null;
+  const targetSheet = sheets[0] || null;
   const targetSheetName = targetSheet ? targetSheet.name : null;
   const targetSheetId = targetSheet ? targetSheet.sheetId : null;
-  const sheetsSkipped = sheets.length > 1 ? sheets.slice(1).map((s) => s.name) : [];
+  const sheetsSkipped = sheets.filter((s) => s !== targetSheet).map((s) => s.name);
+  if (sheetsSkipped.length > 0) {
+    console.warn(`[PARSER:EXCEL] Workbook${fileName ? ` "${fileName}"` : ""} has ${sheets.length} sheets; reading index 0 ("${targetSheet?.name || "Sheet1"}") and ignoring: ${sheetsSkipped.join(", ")}.`);
+  }
 
   const tmpPath = path.join(os.tmpdir(), `hra_stream_${Date.now()}_${Math.random().toString(36).slice(2)}.xlsx`);
   fs.writeFileSync(tmpPath, buffer);
@@ -229,12 +299,11 @@ async function parseExcelRows(buffer) {
     reader.model = { sheets: [] };
 
     for await (const worksheet of reader) {
-      // 1. Take ONLY the first worksheet of the workbook by position, not by name
-      const isFirstSheet = targetSheet
-        ? (String(worksheet.id) === String(targetSheetId) || worksheet.name === targetSheetName)
+      const isTargetSheet = targetSheet
+        ? String(worksheet.id) === String(targetSheetId)
         : true;
 
-      if (!isFirstSheet) {
+      if (!isTargetSheet) {
         continue;
       }
 
@@ -261,49 +330,20 @@ async function parseExcelRows(buffer) {
 
         if (headerRowIndex === -1) {
           if (rowNumber > 10) continue;
-          const detected = {};
-          let matchedCount = 0;
-          for (const [colStr, val] of Object.entries(cellValues)) {
-            const colNumber = parseInt(colStr, 10);
-            const key = matchHeaderKey(val);
-            if (key) {
-              detected[colNumber] = key;
-              matchedCount++;
-            }
-          }
-          if (matchedCount >= 2) {
+          const detected = detectHeaderMapFromRow(cellValues, fileType);
+          if (detected) {
             headerRowIndex = rowNumber;
             headerMap = detected;
           }
           continue;
         }
 
-        let hasData = false;
-        const rowData = {};
-        const rawData = {};
-        for (const [colStr, val] of Object.entries(cellValues)) {
-          const colNumber = parseInt(colStr, 10);
-          const key = headerMap[colNumber];
-          if (val !== null && val !== undefined && String(val).trim() !== "") {
-            hasData = true;
-          }
-          if (key) {
-            rowData[key] = val;
-            rawData[key] = val;
-          }
-        }
-
-        if (hasData) {
-          rows.push({
-            rowNumber,
-            data: rowData,
-            raw: rawData,
-          });
-        }
+        const builtRow = buildRowFromCells(cellValues, headerMap, rowNumber);
+        if (builtRow) rows.push(builtRow);
       }
 
       streamingSucceeded = true;
-      break; // Stop after first sheet: do NOT loop over all sheets and do NOT use the last sheet
+      break;
     }
   } catch (streamErr) {
     console.warn(`[PARSER:EXCEL] Streaming reader error (${streamErr.message}), falling back to in-memory workbook reader...`);
@@ -321,13 +361,13 @@ async function parseExcelRows(buffer) {
       throw new Error("Validation failed: Workbook contains no worksheets.");
     }
 
-    // Take ONLY the first worksheet of the workbook by position, not by name
     const worksheet = wb.worksheets[0];
     sheetNameUsed = worksheet.name;
     const fallbackSkipped = wb.worksheets.slice(1).map((w) => w.name);
-    if (fallbackSkipped.length > 0) {
-      sheetsSkipped.length = 0;
-      sheetsSkipped.push(...fallbackSkipped);
+    sheetsSkipped.length = 0;
+    sheetsSkipped.push(...fallbackSkipped);
+    if (fallbackSkipped.length > 0 && sheets.length === 0) {
+      console.warn(`[PARSER:EXCEL] Workbook${fileName ? ` "${fileName}"` : ""} has ${wb.worksheets.length} sheets; reading index 0 ("${worksheet.name}") and ignoring: ${fallbackSkipped.join(", ")}.`);
     }
 
     headerRowIndex = -1;
@@ -349,45 +389,16 @@ async function parseExcelRows(buffer) {
 
       if (headerRowIndex === -1) {
         if (rowNumber > 10) return;
-        const detected = {};
-        let matchedCount = 0;
-        for (const [colStr, val] of Object.entries(cellValues)) {
-          const colNumber = parseInt(colStr, 10);
-          const key = matchHeaderKey(val);
-          if (key) {
-            detected[colNumber] = key;
-            matchedCount++;
-          }
-        }
-        if (matchedCount >= 2) {
+        const detected = detectHeaderMapFromRow(cellValues, fileType);
+        if (detected) {
           headerRowIndex = rowNumber;
           headerMap = detected;
         }
         return;
       }
 
-      let hasData = false;
-      const rowData = {};
-      const rawData = {};
-      for (const [colStr, val] of Object.entries(cellValues)) {
-        const colNumber = parseInt(colStr, 10);
-        const key = headerMap[colNumber];
-        if (val !== null && val !== undefined && String(val).trim() !== "") {
-          hasData = true;
-        }
-        if (key) {
-          rowData[key] = val;
-          rawData[key] = val;
-        }
-      }
-
-      if (hasData) {
-        rows.push({
-          rowNumber,
-          data: rowData,
-          raw: rawData,
-        });
-      }
+      const builtRow = buildRowFromCells(cellValues, headerMap, rowNumber);
+      if (builtRow) rows.push(builtRow);
     });
   }
 
@@ -639,7 +650,7 @@ async function parseActiveHorseFile(buffer) {
 
 // ─── File Classification Checker ──────────────────────────────────────────────
 
-function checkFileFormatMatchesType(fileType, parsed, fileName) {
+function checkFileFormatMatchesType(fileType, parsed) {
   const headers = parsed.headers || [];
 
   if (fileType === "ACTIVE_HORSE") {
@@ -665,6 +676,14 @@ function checkFileFormatMatchesType(fileType, parsed, fileName) {
   if (fileType === "RACE") {
     if (headers.includes("changeRating")) {
       return { matches: false, detectedType: "HISTORY" };
+    }
+    const hasCoreBwmCols =
+      headers.includes("venue") &&
+      headers.includes("raceDate") &&
+      headers.includes("raceCategory") &&
+      headers.includes("horseName");
+    if (!hasCoreBwmCols && headers.length < BWM_POSITIONAL_KEYS.length) {
+      return { matches: false, detectedType: "UNKNOWN" };
     }
     return { matches: true };
   }
@@ -857,11 +876,11 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
 
   try {
     if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
-      parsedResult = await parseExcelRows(buffer);
+      parsedResult = await parseExcelRows(buffer, fileType, fileName);
     } else if (lowerName.endsWith(".docx") || lowerName.endsWith(".doc") || lowerName.endsWith(".pdf")) {
       throw new Error(`PDF and Word files are only supported for STARTER, VETERINARY, INCIDENT, and STIPE reports.`);
     } else {
-      parsedResult = await parseExcelRows(buffer);
+      parsedResult = await parseExcelRows(buffer, fileType, fileName);
     }
   } catch (parseErr) {
     return {
@@ -878,7 +897,7 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
   console.log(`⏱️ [IMPORT:${fileType}] Parsed "${fileName}" in ${tParsed - t0}ms (${parsedResult.rows?.length || 0} rows)`);
 
   // Check file fits chosen type
-  const formatCheck = checkFileFormatMatchesType(fileType, parsedResult, fileName);
+  const formatCheck = checkFileFormatMatchesType(fileType, parsedResult);
   if (!formatCheck.matches) {
     return {
       success: false,
@@ -1313,6 +1332,7 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
             const key = getEntryKey(row.raceDate, row.raceNo, row.horseName);
             extrasMap[key] = {
               currat: row.currentRating,
+              weighthd: row.weightDeclare,
               weightcd: row.weightCarried,
               timing: row.timing,
               placing: row.placing,
