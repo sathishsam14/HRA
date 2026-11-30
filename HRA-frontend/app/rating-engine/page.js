@@ -545,6 +545,27 @@ function RatingEngineContent() {
     return new Set(currentHorses.map((h) => h.raceDate)).size;
   }, [currentHorses]);
 
+  // Dynamic export URL matching exact active filters and displayed races
+  const exportHref = useMemo(() => {
+    const params = new URLSearchParams();
+    if (selectedRaceId && selectedRaceId !== "ALL") {
+      params.set("raceId", String(selectedRaceId));
+    } else {
+      params.set("raceId", "ALL");
+      if (races && races.length > 0) {
+        params.set("raceIds", races.map((r) => r.id).join(","));
+      }
+    }
+    if (venueFilter && venueFilter !== "ALL") params.set("venue", venueFilter);
+    if (dateFilter && dateFilter !== "ALL") params.set("raceDate", dateFilter);
+    if (raceTypeFilter && raceTypeFilter !== "ALL") params.set("raceType", raceTypeFilter);
+    if (raceNoFilter && raceNoFilter !== "ALL") params.set("raceNo", raceNoFilter);
+    if (categoryFilter && categoryFilter !== "ALL") params.set("category", categoryFilter);
+    if (distanceFilter && distanceFilter !== "ALL") params.set("distance", distanceFilter);
+
+    return `/api/rating-engine/export?${params.toString()}`;
+  }, [selectedRaceId, races, venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter]);
+
   // Target race to confirm for sticky bottom bar (Requirement 5)
   const [targetConfirmRaceId, setTargetConfirmRaceId] = useState(null);
 
@@ -1260,7 +1281,7 @@ function RatingEngineContent() {
               </button>
             ) : (
               <a
-                href={`/api/rating-engine/export?raceId=${currentRace?.id || "ALL"}`}
+                href={exportHref}
                 download
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#CBD5E1] text-[#12306B] hover:bg-slate-50 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer select-none"
               >

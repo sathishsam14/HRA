@@ -22,6 +22,14 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const raceIdParam = searchParams.get("raceId");
+    const raceIdsParam = searchParams.get("raceIds");
+    const venueFilter = searchParams.get("venue");
+    const dateFilter = searchParams.get("raceDate");
+    const raceTypeFilter = searchParams.get("raceType");
+    const raceNoFilter = searchParams.get("raceNo");
+    const categoryFilter = searchParams.get("category");
+    const distanceFilter = searchParams.get("distance");
+    const statusFilter = searchParams.get("status");
 
     const where = {};
     if (raceIdParam && raceIdParam !== "ALL") {
@@ -29,8 +37,41 @@ export async function GET(request) {
       if (!isNaN(parsedId)) {
         where.id = parsedId;
       }
+    } else if (raceIdsParam) {
+      const ids = raceIdsParam
+        .split(",")
+        .map((s) => parseInt(s.trim(), 10))
+        .filter((n) => !isNaN(n));
+      if (ids.length > 0) {
+        where.id = { in: ids };
+      }
     } else {
-      where.status = "OPEN";
+      if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
+      if (dateFilter && dateFilter !== "ALL") {
+        const d = new Date(dateFilter);
+        if (!isNaN(d.getTime())) {
+          where.raceDate = d;
+        }
+      }
+      if (raceTypeFilter && raceTypeFilter !== "ALL") {
+        const upperType = raceTypeFilter.toUpperCase();
+        if (upperType === "HANDICAP" || upperType === "TERMS") {
+          where.raceType = upperType;
+        }
+      }
+      if (raceNoFilter && raceNoFilter !== "ALL") {
+        const parsedNo = parseInt(raceNoFilter, 10);
+        if (!isNaN(parsedNo)) where.raceNo = parsedNo;
+      }
+      if (categoryFilter && categoryFilter !== "ALL") where.category = categoryFilter;
+      if (distanceFilter && distanceFilter !== "ALL") where.distance = parseInt(distanceFilter, 10);
+
+      const targetStatus = statusFilter && statusFilter !== "ALL" ? statusFilter : "OPEN";
+      if (statusFilter === "ALL") {
+        // all statuses
+      } else {
+        where.status = targetStatus;
+      }
     }
 
     const races = await db.race.findMany({
