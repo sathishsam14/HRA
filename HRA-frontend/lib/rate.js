@@ -149,7 +149,7 @@ export async function rateMeeting(tx = null, userId = null) {
         status: e.placing != null ? "RATED" : "UNCHANGED",
         recommended_change: 0,
         recommended_rating: e.currat,
-        justification: "Pending Python backend calculation",
+        justification: "Pending",
       });
     }
   }
