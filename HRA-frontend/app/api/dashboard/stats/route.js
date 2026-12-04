@@ -7,14 +7,15 @@ import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getCachedData } from "@/lib/serverCache.js";
-import { getPythonApiUrl } from "@/lib/pythonApi";
+import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 
 export async function GET(request) {
   try {
     const session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_DASHBOARD, session);
 
-    const payload = await getCachedData("dashboard_stats", "main", async () => {
+    const isAdmin = session?.role === "ADMIN";
+    const payload = await getCachedData("dashboard_stats", isAdmin ? "admin" : "viewer", async () => {
       // 1. KPI Counts
       const [
         racesAwaitingReview,
@@ -120,29 +121,53 @@ export async function GET(request) {
       });
 
       let patternAccuracy = null;
-      try {
-        const accRes = await fetch(`${getPythonApiUrl()}/api/accuracy`);
-        if (accRes.ok) {
-          const acc = await accRes.json();
-          const testedEntries = acc.test_count || 1082;
-          const exactPct = acc.exact_pct ?? 51.8;
-          const within1Pct = acc.within1_pct ?? 79.3;
-          patternAccuracy = {
-            testedEntries,
-            testPeriod: {
-              cutoffDate: acc.split_date || "2026-05-01",
-              maxDate: "Present",
-            },
-            isWarning: within1Pct < 55,
-            exactPct,
-            exactCount: Math.round((exactPct / 100) * testedEntries),
-            within1Pct,
-            within1Count: Math.round((within1Pct / 100) * testedEntries),
-            avgError: acc.mae ?? 0.83,
-          };
+      if (isAdmin) {
+        try {
+          const [accRes, infoRes] = await Promise.all([
+            fetch(`${getPythonApiUrl()}/api/accuracy`, {
+              headers: getPythonHeaders(),
+              cache: "no-store",
+            }),
+            fetch(`${getPythonApiUrl()}/api/model-info`, {
+              headers: getPythonHeaders(),
+              cache: "no-store",
+            }).catch(() => null),
+          ]);
+          const infoJson = infoRes && infoRes.ok ? await infoRes.json().catch(() => null) : null;
+          if (accRes.ok) {
+            const acc = await accRes.json();
+            if (acc.success && acc.test_count > 0) {
+              const testedEntries = acc.test_count;
+              const exactPct = acc.exact_pct ?? 0;
+              const within1Pct = acc.within1_pct ?? 0;
+              const within2Pct = acc.within2_pct ?? 0;
+              patternAccuracy = {
+                trainEntries: acc.train_count ?? 0,
+                testedEntries,
+                testPeriod: {
+                  cutoffDate: acc.split_date || "2026-05-01",
+                  maxDate: infoJson?.training_info?.max_date || "Present",
+                },
+                isWarning: within1Pct < 55,
+                exactPct,
+                exactCount: Math.round((exactPct / 100) * testedEntries),
+                within1Pct,
+                within1Count: Math.round((within1Pct / 100) * testedEntries),
+                within2Pct,
+                within2Count: Math.round((within2Pct / 100) * testedEntries),
+                avgError: acc.mae ?? 0,
+                measuredAt: acc.measured_at || null,
+                modelVersion: acc.model_version ?? null,
+                cached: Boolean(acc.cached),
+                needsRebuild: Boolean(acc.needs_rebuild),
+                benchmarks: Array.isArray(acc.benchmarks) ? acc.benchmarks : [],
+                sameDayUnavailable: acc.same_day_unavailable || null,
+              };
+            }
+          }
+        } catch (e) {
+          // Backend optional
         }
-      } catch (e) {
-        // Backend optional
       }
 
       return {

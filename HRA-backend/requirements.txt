@@ -8,3 +8,6 @@ python-docx>=1.1.0
 python-multipart>=0.0.9
 pypdf==6.21.4
 olefile==0.47
+google-api-python-client>=2.100.0
+google-auth>=2.23.0
+paramiko>=3.4.0

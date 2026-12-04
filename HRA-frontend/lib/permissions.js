@@ -20,7 +20,6 @@ export const ROLE_LABELS = {
  * Central permission table mapping each action/feature to the allowed roles.
  */
 export const PERMISSIONS = {
-  UPLOAD_FILES: [ROLES.ADMIN],
   OVERRIDE_RATING: [ROLES.HANDICAPPER],
   SUBMIT_RACE: [ROLES.HANDICAPPER],
   GENERATE_RATINGS: [ROLES.ADMIN, ROLES.HANDICAPPER],
@@ -37,8 +36,7 @@ export const PERMISSIONS = {
  * Each entry maps an exact path (or prefix) to allowed roles and permission key.
  */
 export const ROUTE_PERMISSIONS = [
-  { path: "/api/upload", roles: PERMISSIONS.UPLOAD_FILES, permission: "UPLOAD_FILES" },
-  { path: "/upload", roles: PERMISSIONS.UPLOAD_FILES, permission: "UPLOAD_FILES" },
+  { path: "/api/admin", roles: PERMISSIONS.MANAGE_USERS_SETTINGS, permission: "MANAGE_USERS_SETTINGS" },
   { path: "/api/rating-engine/override", roles: PERMISSIONS.OVERRIDE_RATING, permission: "OVERRIDE_RATING" },
   { path: "/api/rating-engine/submit", roles: PERMISSIONS.SUBMIT_RACE, permission: "SUBMIT_RACE" },
   { path: "/api/rating-engine/re-rate", roles: PERMISSIONS.GENERATE_RATINGS, permission: "GENERATE_RATINGS" },

@@ -2,6 +2,8 @@
 // Shared helpers for fetching read-only report evidence and BSM horse history
 // from the Python backend without caching failed or empty responses.
 
+import { getPythonHeaders } from "../pythonApi.js";
+
 /**
  * Calls Python POST /api/report-evidence for a list of horse names.
  * Returns { ok, byHorse: Map<UPPER_NAME, Array<{ report_date, source, flag, remark }>> }.
@@ -18,7 +20,7 @@ export async function fetchReportEvidenceMap(horseNames, pythonApiUrl) {
   try {
     const res = await fetch(`${pythonApiUrl}/api/report-evidence`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ horses: uniqueHorses }),
       cache: "no-store",
     });
@@ -124,7 +126,7 @@ export async function fetchHorseHistorySummary(entries, pythonApiUrl) {
   try {
     const res = await fetch(`${pythonApiUrl}/api/horse-history-summary`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ entries }),
       cache: "no-store",
     });

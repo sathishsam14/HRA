@@ -5,7 +5,7 @@
 
 import { db } from "./db.js";
 import { loadRaceExtrasLookup } from "./rating/raceExtras.js";
-import { getPythonApiUrl } from "./pythonApi.js";
+import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
 
 /**
  * Classifies race category into TERMS or HANDICAP.
@@ -126,7 +126,7 @@ export async function rateMeeting(tx = null, userId = null) {
   try {
     const response = await fetch(`${pythonApiUrl}/api/predict-meeting`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ entries: meetingEntries }),
     });
 

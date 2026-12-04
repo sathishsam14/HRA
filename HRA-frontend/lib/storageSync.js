@@ -1,0 +1,189 @@
+// lib/storageSync.js
+// Server-only helper that pulls pending ingested files from Python (/api/storage/pending-sync),
+// imports RACE rows & file metadata into PostgreSQL, and acknowledges back (/api/storage/ack-sync)
+// so Python moves Current Race files to processed/ only AFTER PostgreSQL confirms rows were saved.
+
+import db from "./db.js";
+import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
+import { importFile } from "./import/index.js";
+import { invalidateServerCache } from "./serverCache.js";
+
+let inFlightSyncPromise = null;
+
+export async function applyBackendPendingItemsToDb(items, userId = null) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { acks: [], dbResults: [] };
+  }
+
+  const acks = [];
+  const dbResults = [];
+
+  for (const item of items) {
+    const fileName = String(item.fileName || "unknown");
+    const fileType = String(item.fileType || "UNKNOWN").toUpperCase();
+    const sha256 = String(item.sha256 || "");
+    const size = Number(item.size || 0);
+    const status = String(item.status || "PROCESSED");
+
+    try {
+      if (status === "FAILED") {
+        if (sha256) {
+          await db.uploadedFile.upsert({
+            where: {
+              name_size_hash: { name: fileName, size, hash: sha256 },
+            },
+            update: {
+              fileType,
+              status: "FAILED",
+              errorText: item.errorText || "Validation failed",
+              uploadedBy: typeof userId === "number" ? userId : null,
+              uploadedAt: new Date(),
+            },
+            create: {
+              name: fileName,
+              size,
+              hash: sha256,
+              fileType,
+              status: "FAILED",
+              errorText: item.errorText || "Validation failed",
+              uploadedBy: typeof userId === "number" ? userId : null,
+            },
+          });
+          acks.push({ sha256, status: "PROCESSED" });
+        }
+        dbResults.push({ fileName, fileType, status: "FAILED", error: item.errorText });
+        continue;
+      }
+
+      if (fileType === "RACE" && item.contentBase64) {
+        const buffer = Buffer.from(item.contentBase64, "base64");
+        const importRes = await importFile({
+          fileName,
+          buffer,
+          fileType: "RACE",
+          uploadedBy: typeof userId === "number" ? userId : null,
+          source: "STORAGE",
+        });
+
+        const finalStatus = importRes.success ? "PROCESSED" : "FAILED";
+        if (!importRes.success && sha256) {
+          await db.uploadedFile.upsert({
+            where: {
+              name_size_hash: { name: fileName, size: buffer.length, hash: sha256 },
+            },
+            update: {
+              fileType: "RACE",
+              status: "FAILED",
+              errorText: importRes.message || "DB import failed",
+              uploadedBy: typeof userId === "number" ? userId : null,
+              uploadedAt: new Date(),
+            },
+            create: {
+              name: fileName,
+              size: buffer.length,
+              hash: sha256,
+              fileType: "RACE",
+              status: "FAILED",
+              errorText: importRes.message || "DB import failed",
+              uploadedBy: typeof userId === "number" ? userId : null,
+            },
+          });
+        }
+
+        if (sha256) {
+          acks.push({ sha256, status: finalStatus });
+        }
+        dbResults.push({
+          fileName,
+          fileType: "RACE",
+          status: finalStatus,
+          savedRows: importRes.savedRows || 0,
+          message: importRes.message,
+        });
+        continue;
+      }
+
+      if (sha256) {
+        await db.uploadedFile.upsert({
+          where: {
+            name_size_hash: { name: fileName, size, hash: sha256 },
+          },
+          update: {
+            fileType,
+            status: "PROCESSED",
+            errorText: null,
+            uploadedBy: typeof userId === "number" ? userId : null,
+            uploadedAt: new Date(),
+          },
+          create: {
+            name: fileName,
+            size,
+            hash: sha256,
+            fileType,
+            status: "PROCESSED",
+            uploadedBy: typeof userId === "number" ? userId : null,
+          },
+        });
+        acks.push({ sha256, status: "PROCESSED" });
+      }
+      dbResults.push({ fileName, fileType, status: "PROCESSED" });
+    } catch (err) {
+      dbResults.push({ fileName, fileType, status: "FAILED", error: err.message });
+    }
+  }
+
+  return { acks, dbResults };
+}
+
+export async function acknowledgeBackendSync(pythonUrl, acks) {
+  if (!Array.isArray(acks) || acks.length === 0) return;
+  try {
+    await fetch(`${pythonUrl}/api/storage/ack-sync`, {
+      method: "POST",
+      headers: getPythonHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ acks }),
+    });
+  } catch {}
+}
+
+/**
+ * Pulls pending items from Python /api/storage/pending-sync, imports them into PostgreSQL,
+ * and acknowledges saved items back to Python. Coalesces concurrent calls safely.
+ */
+export async function syncPendingBackendToDb(userId = null) {
+  if (inFlightSyncPromise) {
+    return inFlightSyncPromise;
+  }
+
+  inFlightSyncPromise = (async () => {
+    const pythonUrl = getPythonApiUrl();
+    try {
+      const pendingRes = await fetch(`${pythonUrl}/api/storage/pending-sync`, {
+        headers: getPythonHeaders(),
+        cache: "no-store",
+      });
+      if (!pendingRes.ok) {
+        return { synced: 0, error: `HTTP ${pendingRes.status}` };
+      }
+
+      const pendingJson = await pendingRes.json().catch(() => ({}));
+      const items = pendingJson.items || [];
+      if (items.length === 0) {
+        return { synced: 0, dbResults: [] };
+      }
+
+      const { acks, dbResults } = await applyBackendPendingItemsToDb(items, userId);
+      if (acks.length > 0) {
+        await acknowledgeBackendSync(pythonUrl, acks);
+        invalidateServerCache();
+      }
+      return { synced: acks.length, dbResults };
+    } catch (err) {
+      return { synced: 0, error: err.message };
+    } finally {
+      inFlightSyncPromise = null;
+    }
+  })();
+
+  return inFlightSyncPromise;
+}

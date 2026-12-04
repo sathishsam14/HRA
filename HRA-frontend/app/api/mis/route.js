@@ -10,7 +10,7 @@ import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getCachedData } from "@/lib/serverCache.js";
-import { getPythonApiUrl } from "@/lib/pythonApi";
+import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
@@ -58,7 +58,10 @@ export async function GET(request) {
       const dbHorseNames = dbEntries.map((e) => e.horse?.name).filter(Boolean);
       const [evidenceRes, masterRes] = await Promise.all([
         fetchReportEvidenceMap(dbHorseNames, pythonApiUrl),
-        fetch(`${pythonApiUrl}/api/master-records`, { cache: "no-store" })
+        fetch(`${pythonApiUrl}/api/master-records`, {
+          headers: getPythonHeaders(),
+          cache: "no-store",
+        })
           .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false }))
           .catch(() => ({ ok: false })),
       ]);

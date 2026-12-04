@@ -11,22 +11,17 @@
     "seed:users": "node prisma/seed-users.js",
     "create-user": "node scripts/create-user.js",
     "import": "node scripts/import.js",
-    "worker": "node worker/index.js",
-    "worker:once": "node worker/index.js --once",
     "clear": "node scripts/dev/clear-current-data.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
-    "basic-ftp": "^6.2.6",
     "bcryptjs": "^3.0.3",
     "exceljs": "^4.4.0",
     "jose": "^6.2.17",
     "lucide-react": "^0.475.0",
     "next": "^15.1.7",
-    "node-cron": "^4.6.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "ssh2-sftp-client": "^12.1.1",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

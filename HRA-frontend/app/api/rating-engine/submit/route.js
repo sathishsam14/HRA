@@ -11,8 +11,9 @@ import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { applyOverride } from "@/lib/rate.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
-import { getPythonApiUrl } from "@/lib/pythonApi";
+import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import { getStaleRatingsStatus } from "@/lib/rating/staleCheck";
+import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 
 export async function POST(request) {
   try {
@@ -77,22 +78,24 @@ export async function POST(request) {
     const decisionMap = new Map(decisions.map((d) => [d.entryId, d]));
     const patternDetails = "Python ML Backend (BTC Hybrid Model)";
 
+    const getRaceExtra = await loadRaceExtrasLookup(db);
+
     // 5. Pre-validation across all horses:
-    // - Every entry must have a decision
+    // - Every entry must have an explicit handicapper final decision (no silent fallback to model suggestion)
     // - NEEDS_HANDICAPPER rows must be decided before submit
     // - Overrides must have a reason (validated with applyOverride)
     for (const entry of race.entries) {
       const d = decisionMap.get(entry.id);
-      if (!d) {
+      if (!d || d.finalChange === null || d.finalChange === undefined || !Number.isFinite(Number(d.finalChange))) {
         return NextResponse.json(
-          { error: `Missing decision for entrant "${entry.horse.name}" (entryId: ${entry.id})` },
+          { error: `Missing handicapper final decision for entrant "${entry.horse.name}" (entryId: ${entry.id})` },
           { status: 400 }
         );
       }
 
       const isNeedsHandicapper = entry.rating?.status === "NEEDS_HANDICAPPER";
       if (isNeedsHandicapper) {
-        if (!Number.isFinite(Number(d.finalChange)) || !Number.isFinite(Number(d.finalRating))) {
+        if (!Number.isFinite(Number(d.finalRating))) {
           return NextResponse.json(
             {
               error: `NEEDS_HANDICAPPER row for "${entry.horse.name}" must be decided by the Handicapper before submit`,
@@ -233,39 +236,120 @@ export async function POST(request) {
       });
     });
 
-    // Notify Python backend of confirmed race so it learns from confirmed decisions
+    // Append confirmed race rows to Master BSM.xlsx synchronously; abort & restore OPEN on error
+    const syncPayload = {
+      venue: race.venue,
+      race_date: race.raceDate.toISOString().slice(0, 10),
+      season: race.season || "2026-27",
+      category: race.category,
+      race_no: race.raceNo,
+      distance: race.distance,
+      entries: race.entries.map((e) => {
+        const d = decisionMap.get(e.id);
+        if (!d || d.finalChange === null || d.finalChange === undefined || !Number.isFinite(Number(d.finalChange))) {
+          throw new Error(`Missing handicapper decision for "${e.horse.name}"`);
+        }
+        const extra = getRaceExtra({
+          raceDate: race.raceDate,
+          raceNo: race.raceNo,
+          horseName: e.horse.name,
+        });
+        const rawCurrat = extra?.currat !== undefined && extra?.currat !== null ? Number(extra.currat) : null;
+        return {
+          horse_name: e.horse.name,
+          cardno: extra?.cardno ?? race.cardNo ?? null,
+          currat: Number.isFinite(rawCurrat) ? rawCurrat : null,
+          horse_weight: e.horseWeight ?? null,
+          shoes: e.shoes ?? null,
+          gate: e.startGate ?? null,
+          weight_declare: extra?.weighthd ?? e.weightDeclare ?? null,
+          jockey: e.jockey ?? null,
+          weight_carried: extra?.weightcd ?? e.weightCarried ?? null,
+          placing: extra?.placing ?? e.placing ?? null,
+          timing: extra?.timing ?? e.timing ?? null,
+          verdict: e.verdict ?? null,
+          confirmed_change: Number(d.finalChange),
+          trainer: e.trainer ?? e.horse.trainer ?? null,
+          penetrometer: e.penetrometer ?? null,
+          railing: e.railing ?? null,
+        };
+      }),
+    };
+
+    let pySyncData = {};
     try {
-      fetch(`${getPythonApiUrl()}/api/sync-confirmed-race`, {
+      const pyRes = await fetch(`${getPythonApiUrl()}/api/sync-confirmed-race`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          venue: race.venue,
-          race_date: race.raceDate.toISOString().slice(0, 10),
-          season: race.season || "2026-27",
-          category: race.category,
-          race_no: race.raceNo,
-          distance: race.distance,
-          entries: race.entries.map((e) => {
-            const d = decisionMap.get(e.id);
-            const finalChange = d ? Number(d.finalChange) : (e.rating?.recommendedChange ?? 0);
-            return {
-              horse_name: e.horse.name,
-              current_rating: e.horse.currentRating,
-              placing: e.placing,
-              timing: e.timing,
-              verdict: e.verdict,
-              weight_carried: e.weightCarried,
-              horse_weight: e.horseWeight,
-              shoes: e.shoes,
-              gate: e.startGate,
-              jockey: e.jockey,
-              trainer: e.trainer,
-              confirmed_change: finalChange,
-            };
-          }),
-        }),
-      }).catch(() => {});
-    } catch {}
+        headers: getPythonHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(syncPayload),
+        cache: "no-store",
+      });
+      pySyncData = await pyRes.json().catch(() => ({}));
+      if (!pyRes.ok || !pySyncData.success) {
+        await db.race.update({ where: { id: race.id }, data: { status: "OPEN" } }).catch(() => {});
+        return NextResponse.json(
+          { error: pySyncData.detail || pySyncData.message || `Master BSM append failed (HTTP ${pyRes.status})` },
+          { status: pyRes.status || 500 }
+        );
+      }
+    } catch (syncErr) {
+      await db.race.update({ where: { id: race.id }, data: { status: "OPEN" } }).catch(() => {});
+      return NextResponse.json(
+        { error: `Failed to append confirmed race to Master BSM: ${syncErr.message}` },
+        { status: 502 }
+      );
+    }
+
+    // Check if ALL races of this race day are now REVIEWED -> finalize master reports (append or no-report line)
+    const remainingOpenForDay = await db.race.count({
+      where: {
+        raceDate: race.raceDate,
+        status: { not: "REVIEWED" },
+      },
+    });
+
+    let dayReportsFinalized = false;
+    let reportAppendWarnings = [];
+    let reportAppendDetails = null;
+    if (remainingOpenForDay === 0) {
+      const raceIsoDate = race.raceDate.toISOString().slice(0, 10);
+      try {
+        const repRes = await fetch(`${getPythonApiUrl()}/api/finalize-day-reports`, {
+          method: "POST",
+          headers: getPythonHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ race_date: raceIsoDate }),
+          cache: "no-store",
+        });
+        const repData = await repRes.json().catch(() => ({}));
+        if (!repRes.ok || !repData.success) {
+          throw new Error(repData.detail || repData.message || `HTTP ${repRes.status}`);
+        }
+        dayReportsFinalized = true;
+        reportAppendWarnings = Array.isArray(repData.warnings) ? repData.warnings : [];
+        reportAppendDetails = repData.results || [];
+
+        await db.auditLog.create({
+          data: {
+            userId: session.id,
+            action: "MASTER_REPORTS_FINALIZED",
+            entity: "RACE_DAY",
+            entityId: raceIsoDate,
+            after: {
+              raceDate: raceIsoDate,
+              warnings: reportAppendWarnings,
+              results: reportAppendDetails,
+            },
+          },
+        });
+      } catch (repErr) {
+        return NextResponse.json(
+          {
+            error: `Race marked REVIEWED and appended to BSM, but finalizing master reports for ${raceIsoDate} failed: ${repErr.message}`,
+          },
+          { status: 500 }
+        );
+      }
+    }
 
     // Invalidate server cache so MIS and Rating Engine immediately see reviewed race
     invalidateServerCache();
@@ -275,6 +359,12 @@ export async function POST(request) {
       message: "Race successfully submitted and marked as REVIEWED",
       raceId: race.id,
       decisionsCount: race.entries.length,
+      appendedRows: pySyncData.appended_rows ?? 0,
+      skippedRows: pySyncData.skipped_rows ?? 0,
+      needsRebuild: pySyncData.needs_rebuild ?? true,
+      dayReportsFinalized,
+      reportAppendWarnings,
+      reportAppendDetails,
     });
   } catch (error) {
     console.error("Submit race error:", error);
