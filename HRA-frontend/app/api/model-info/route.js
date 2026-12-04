@@ -7,14 +7,17 @@ export const revalidate = 0;
 import { NextResponse } from "next/server";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
-import { getPythonApiUrl } from "@/lib/pythonApi";
+import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 
 export async function GET(request) {
   try {
     const session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_RATING_ENGINE, session);
 
-    const res = await fetch(`${getPythonApiUrl()}/api/model-info`, { cache: "no-store" });
+    const res = await fetch(`${getPythonApiUrl()}/api/model-info`, {
+      headers: getPythonHeaders(),
+      cache: "no-store",
+    });
     if (!res.ok) {
       return NextResponse.json(
         { success: false, master_data_loaded: false },

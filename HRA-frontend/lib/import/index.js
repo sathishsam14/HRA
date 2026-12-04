@@ -13,7 +13,7 @@ import unzipper from "unzipper";
 import db from "../db.js";
 import { raceType } from "../rate.js";
 import { rateMeeting, reRateAllOpenRaces } from "../rate.js";
-import { getPythonApiUrl } from "../pythonApi.js";
+import { getPythonApiUrl, getPythonHeaders } from "../pythonApi.js";
 import { normalizeHeader, HEADER_ALIASES, matchHeaderKey } from "./aliases.js";
 import {
   BSM_POSITIONAL_KEYS,
@@ -754,6 +754,7 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
 
       const pyRes = await fetch(`${getPythonApiUrl()}/api/upload-master`, {
         method: "POST",
+        headers: getPythonHeaders(),
         body: formData,
       });
 
@@ -822,6 +823,7 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
 
       const pyRes = await fetch(`${getPythonApiUrl()}/api/upload-report`, {
         method: "POST",
+        headers: getPythonHeaders(),
         body: pyForm,
       });
       pyData = await pyRes.json().catch(() => ({}));
@@ -1332,6 +1334,7 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
             const key = getEntryKey(row.raceDate, row.raceNo, row.horseName);
             extrasMap[key] = {
               currat: row.currentRating,
+              cardno: row.cardNo ?? null,
               weighthd: row.weightDeclare,
               weightcd: row.weightCarried,
               timing: row.timing,

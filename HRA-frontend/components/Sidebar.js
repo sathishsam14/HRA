@@ -11,7 +11,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
-import { formatRoleLabel, ROLES } from "@/lib/permissions";
+import { canPerform, formatRoleLabel, ROLES } from "@/lib/permissions";
 import Pill from "@/components/Pill";
 
 const MENU_ITEMS = [
@@ -19,21 +19,25 @@ const MENU_ITEMS = [
     name: "Dashboard",
     href: "/dashboard",
     icon: LayoutDashboard,
+    permission: "VIEW_DASHBOARD",
   },
   {
     name: "Rating Engine",
     href: "/rating-engine",
     icon: Cpu,
+    permission: "VIEW_RATING_ENGINE",
   },
   {
     name: "MIS Report",
     href: "/mis",
     icon: BarChart3,
+    permission: "VIEW_MIS",
   },
   {
     name: "Audit Trail",
     href: "/audit",
     icon: History,
+    permission: "VIEW_AUDIT",
   },
 ];
 
@@ -64,7 +68,7 @@ export default function Sidebar() {
 
       {/* Navigation */}
       <nav className="flex-1 py-4">
-        {MENU_ITEMS.map((item) => {
+        {MENU_ITEMS.filter((item) => !item.permission || canPerform(user?.role, item.permission)).map((item) => {
           const Icon = item.icon;
           const isActive =
             pathname === item.href || pathname.startsWith(`${item.href}/`);

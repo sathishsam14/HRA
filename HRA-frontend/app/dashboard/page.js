@@ -4,9 +4,12 @@ import React, { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
-import { ArrowRight, Upload, FileText, CheckCircle2, Clock, AlertTriangle } from "lucide-react";
+import { useAuth } from "@/lib/AuthContext";
+import { ArrowRight, Upload, FileText, CheckCircle2, Clock, AlertTriangle, Activity } from "lucide-react";
 
 function DashboardContent() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "ADMIN";
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -33,6 +36,7 @@ function DashboardContent() {
   const uploadedFiles = data?.lastUploadedFiles || [];
   const waitingRaces = data?.races || [];
   const recentOverrides = data?.recentOverrides || [];
+  const accuracy = data?.patternAccuracy || null;
 
   return (
     <div className="space-y-6">
@@ -95,96 +99,135 @@ function DashboardContent() {
         </div>
       </div>
 
-      {/* Admin View: Statistical Pattern Accuracy Card (Commented out as requested)
-      {data?.patternAccuracy && (
+      {/* Admin Model Validation Accuracy (btc_rating_model.validate() cached per rebuild) */}
+      {isAdmin && accuracy && (
         <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-[#EEF2F6]">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Activity className="w-4 h-4 text-[#12306B]" />
                 <h2 className="text-base font-semibold text-slate-900">
-                  Pattern Rating Engine Accuracy (12-Month Historical Backtest)
+                  Model Accuracy (btc_rating_model.validate Hold-out)
                 </h2>
                 <span className="px-2 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 rounded-full border border-blue-200">
-                  Admin View
+                  Admin View · v{accuracy.modelVersion ?? 1}
                 </span>
+                {accuracy.needsRebuild && (
+                  <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-800 rounded-full border border-amber-200">
+                    Rebuild Pending
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                Evaluated against {data.patternAccuracy.testedEntries?.toLocaleString()} rated horses from the last 12 months (writes 0 records to database).
+                Train &lt; {accuracy.testPeriod?.cutoffDate} ({accuracy.trainEntries?.toLocaleString()} rows) · Test &ge; {accuracy.testPeriod?.cutoffDate} ({accuracy.testedEntries?.toLocaleString()} rows)
+                {accuracy.measuredAt ? ` · Measured ${new Date(accuracy.measuredAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true })} IST` : ""}
               </p>
-            </div>
-            <div className="text-xs text-slate-500 font-medium">
-              Period: {data.patternAccuracy.testPeriod?.cutoffDate} to {data.patternAccuracy.testPeriod?.maxDate}
             </div>
           </div>
 
-          {data.patternAccuracy.isWarning && (
+          {accuracy.isWarning && (
             <div className="mt-4 p-3.5 rounded-lg bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                ⚠️ Warning: Within ±1 accuracy ({data.patternAccuracy.within1Pct}%) has dropped below the 55% target threshold. Model recalibration recommended.
+                Warning: Within ±1 accuracy ({accuracy.within1Pct}%) is below the 55% target threshold.
               </span>
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
             <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
               <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
                 Exact Match
               </span>
               <div className="text-2xl font-bold text-slate-900 mt-1">
-                {data.patternAccuracy.exactPct}%
+                {accuracy.exactPct}%
               </div>
               <span className="text-xs text-slate-500 mt-1 block">
-                {data.patternAccuracy.exactCount?.toLocaleString()} of {data.patternAccuracy.testedEntries?.toLocaleString()} runs exactly match recorded change
+                {accuracy.exactCount?.toLocaleString()} of {accuracy.testedEntries?.toLocaleString()} exact
               </span>
             </div>
 
             <div
               className={`p-4 rounded-lg border ${
-                data.patternAccuracy.isWarning
+                accuracy.isWarning
                   ? "bg-amber-50 border-amber-300"
                   : "bg-emerald-50/70 border-emerald-200"
               }`}
             >
               <span
                 className={`text-[11px] font-semibold uppercase tracking-wider block ${
-                  data.patternAccuracy.isWarning ? "text-amber-800" : "text-emerald-800"
+                  accuracy.isWarning ? "text-amber-800" : "text-emerald-800"
                 }`}
               >
                 Within ±1 Point
               </span>
               <div
                 className={`text-2xl font-bold mt-1 ${
-                  data.patternAccuracy.isWarning ? "text-amber-900" : "text-emerald-900"
+                  accuracy.isWarning ? "text-amber-900" : "text-emerald-900"
                 }`}
               >
-                {data.patternAccuracy.within1Pct}%
+                {accuracy.within1Pct}%
               </div>
               <span
                 className={`text-xs mt-1 block ${
-                  data.patternAccuracy.isWarning ? "text-amber-700 font-medium" : "text-emerald-700"
+                  accuracy.isWarning ? "text-amber-700 font-medium" : "text-emerald-700"
                 }`}
               >
-                {data.patternAccuracy.within1Count?.toLocaleString()} runs within 1 rating point{" "}
-                {data.patternAccuracy.isWarning ? "(Below 55% threshold)" : "(Passes ≥ 55% threshold)"}
+                {accuracy.within1Count?.toLocaleString()} runs within 1 pt
               </span>
             </div>
 
             <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
               <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-                Average Error
+                Within ±2 Points
               </span>
               <div className="text-2xl font-bold text-slate-900 mt-1">
-                {data.patternAccuracy.avgError} pts
+                {accuracy.within2Pct}%
               </div>
               <span className="text-xs text-slate-500 mt-1 block">
-                Mean absolute deviation from recorded handicap decisions
+                {accuracy.within2Count?.toLocaleString()} runs within 2 pts
+              </span>
+            </div>
+
+            <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                Mean Absolute Error
+              </span>
+              <div className="text-2xl font-bold text-slate-900 mt-1">
+                {accuracy.avgError} pts
+              </div>
+              <span className="text-xs text-slate-500 mt-1 block">
+                Hold-out MAE (validate)
               </span>
             </div>
           </div>
+
+          {accuracy.benchmarks?.length > 0 && (
+            <div className="mt-4 overflow-x-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200">
+                    <th className="px-4 py-2 font-semibold text-slate-600">btc_rating_model.validate() Benchmark</th>
+                    <th className="px-4 py-2 font-semibold text-slate-600 text-right">MAE</th>
+                    <th className="px-4 py-2 font-semibold text-slate-600 text-right">Exact</th>
+                    <th className="px-4 py-2 font-semibold text-slate-600 text-right">Within ±2</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {accuracy.benchmarks.map((b, i) => (
+                    <tr key={i} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2 font-medium text-slate-800">{b.model}</td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-700">{b.mae ?? "—"}</td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-700">{b.exact_pct != null ? `${b.exact_pct}%` : "—"}</td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-700">{b.within2_pct != null ? `${b.within2_pct}%` : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
-      */}
 
       {/* Main Grid: Left (Races waiting for review) & Right (Recent Overrides & Last 5 Files) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

@@ -8,34 +8,44 @@ as a high-performance REST service for the Next.js frontend.
 """
 
 import os
+import io
+import gc
 import re
+import uuid
+import fcntl
+import hmac
 import json
+import time
+import base64
 import hashlib
 import shutil
 import struct
 import tempfile
 import threading
-import urllib.request
-import urllib.parse
-import http.cookiejar
+import contextlib
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 import numpy as np
 import pandas as pd
+import openpyxl
+from openpyxl.styles import Alignment, Font
 import docx
 import olefile
 from pypdf import PdfReader
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from btc_rating_model import (
+    first_number,
     load_bsm,
     load_bwm,
     mine_reports,
     build_features,
     RatingModel,
     justify,
+    validate as btc_validate,
 )
 from columns import (
     STANDARD_BSM_COLUMNS,
@@ -43,8 +53,59 @@ from columns import (
     read_bsm_standard_df,
     read_bwm_standard_df,
 )
+from ingestion import (
+    MASTER_REPORT_CANONICAL,
+    _archive_dir,
+    _data_dir,
+    _default_bsm_path,
+    _master_reports_dir,
+    _staged_reports_dir,
+    ack_pending_db_sync,
+    extract_report_structure,
+    finalize_day_reports_in_master,
+    get_pending_db_sync,
+    get_storage_status_snapshot,
+    run_folder_ingestion,
+    sync_master_from_storage,
+)
+from storage import FOLDER_MASTER, get_storage
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_dotenv_file(dotenv_path: str) -> None:
+    if not os.path.isfile(dotenv_path):
+        return
+    try:
+        with open(dotenv_path, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except Exception:
+        pass
+
+
+_load_dotenv_file(os.path.join(BASE_DIR, ".env"))
 
 app = FastAPI(title="BTC Rating Engine Backend", version="1.0.0")
+
+
+@app.middleware("http")
+async def require_backend_api_key(request: Request, call_next):
+    path = request.url.path or ""
+    if path.startswith("/api/") and path != "/health":
+        expected_key = (os.getenv("BACKEND_API_KEY") or "").strip()
+        provided_key = (request.headers.get("X-Backend-API-Key") or "").strip()
+        if not expected_key or not provided_key or not hmac.compare_digest(provided_key, expected_key):
+            return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -54,11 +115,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MASTER_DIR = os.getenv("MASTER_DIR", os.path.join(BASE_DIR, "data"))
 ARCHIVE_DIR = os.getenv("ARCHIVE_DIR", os.path.join(MASTER_DIR, "archive"))
 REPORTS_DIR = os.getenv("REPORTS_DIR", os.path.join(MASTER_DIR, "reports"))
-DEFAULT_BSM_PATH = os.path.join(MASTER_DIR, "BSM.xlsx")
+DEFAULT_BSM_PATH = _default_bsm_path()
 CONFIRMED_RACES_PATH = os.path.join(MASTER_DIR, "confirmed_races.json")
 MODEL_FILE_PATH = os.path.join(BASE_DIR, "btc_rating_model.py")
 
@@ -79,24 +139,51 @@ _cached_model = None
 _cached_ev = None
 _cached_raw_bsm_rows = None
 _training_info = {}
-_reports_version = 0
-_trained_reports_version = -1
+_data_version = 1
+_trained_data_version = 0
 _version_lock = threading.Lock()
 _model_lock = threading.Lock()
+_bsm_append_lock = threading.Lock()
 _history_bsm_cache = None
 _history_cache_lock = threading.Lock()
+_accuracy_cache: Dict[Tuple[int, str], Dict[str, Any]] = {}
+_accuracy_lock = threading.Lock()
+
+
+def _bump_data_version() -> int:
+    global _data_version
+    with _version_lock:
+        _data_version += 1
+        return _data_version
+
 
 REPORT_SOURCE_ORDER = ["vet", "starter", "incident", "stewards"]
+_poll_stop_event = threading.Event()
+_poll_thread: Optional[threading.Thread] = None
 
 
 def get_loaded_report_sources() -> List[str]:
-    """Reads stored .docx report files directly from REPORTS_DIR (never triggers training)."""
+    """Reads stored .docx report files from master_reports, staged_reports, or legacy REPORTS_DIR."""
     loaded = []
+    master_rep_dir = _master_reports_dir()
+    staged_rep_dir = _staged_reports_dir()
     for src in REPORT_SOURCE_ORDER:
+        master_path = os.path.join(master_rep_dir, MASTER_REPORT_CANONICAL[src])
+        if os.path.isfile(master_path):
+            loaded.append(src)
+            continue
+        has_staged = False
+        if os.path.isdir(staged_rep_dir):
+            for day_dir in os.listdir(staged_rep_dir):
+                if os.path.isfile(os.path.join(staged_rep_dir, day_dir, f"{src}.docx")):
+                    has_staged = True
+                    break
+        if has_staged:
+            loaded.append(src)
+            continue
         src_dir = os.path.join(REPORTS_DIR, src)
-        if os.path.isdir(src_dir):
-            if any(f.lower().endswith(".docx") for f in os.listdir(src_dir)):
-                loaded.append(src)
+        if os.path.isdir(src_dir) and any(f.lower().endswith(".docx") for f in os.listdir(src_dir)):
+            loaded.append(src)
     return loaded
 
 
@@ -107,8 +194,9 @@ def get_horse_run_dates_lookup() -> Dict[str, List[pd.Timestamp]]:
     """
     global _history_bsm_cache
     with _history_cache_lock:
-        if _history_bsm_cache is None and os.path.exists(DEFAULT_BSM_PATH):
-            bsm_df = read_bsm_standard_df(DEFAULT_BSM_PATH)
+        bsm_path = _default_bsm_path()
+        if _history_bsm_cache is None and os.path.exists(bsm_path):
+            bsm_df = read_bsm_standard_df(bsm_path)
             bsm_df["d"] = pd.to_datetime(bsm_df[STANDARD_BSM_COLUMNS[1]], format="%d/%m/%Y", errors="coerce")
             horse_col = STANDARD_BSM_COLUMNS[8]
             lookup: Dict[str, List[pd.Timestamp]] = {}
@@ -124,8 +212,8 @@ def get_horse_run_dates_lookup() -> Dict[str, List[pd.Timestamp]]:
 
 
 def is_use_confirmed_races_enabled() -> bool:
-    val = os.getenv("USE_CONFIRMED_RACES", "true").strip().lower()
-    return val not in ("false", "0", "no", "off")
+    val = os.getenv("USE_CONFIRMED_RACES", "false").strip().lower()
+    return val in ("true", "1", "yes", "on")
 
 
 def get_model_file_sha256() -> str:
@@ -316,19 +404,44 @@ def convert_report_to_docx(src_path: str, dst_docx_path: str):
 
 def load_all_report_events(horse_names: set) -> pd.DataFrame:
     """
-    Calls the client's mine_reports() on every stored .docx report file under REPORTS_DIR,
-    combines results, deduplicates by (horse, date, flag, source), and preserves all report days.
+    Calls the client's mine_reports() on master reports (_master_reports_dir) plus
+    staged day reports (_staged_reports_dir) while avoiding double counting any date
+    already in master. Falls back to legacy REPORTS_DIR when neither exists yet.
     """
     frames = []
     all_days = set()
+    master_rep_dir = _master_reports_dir()
+    staged_rep_dir = _staged_reports_dir()
 
     for src in REPORT_SOURCES:
-        src_dir = os.path.join(REPORTS_DIR, src)
-        if not os.path.isdir(src_dir):
-            continue
-        files = sorted(f for f in os.listdir(src_dir) if f.lower().endswith(".docx"))
-        for fname in files:
-            fpath = os.path.join(src_dir, fname)
+        paths_for_src: List[str] = []
+        master_days_for_src = set()
+
+        master_path = os.path.join(master_rep_dir, MASTER_REPORT_CANONICAL[src])
+        if os.path.isfile(master_path):
+            paths_for_src.append(master_path)
+            try:
+                m_dates, _ = extract_report_structure(master_path)
+                master_days_for_src = set(m_dates)
+            except Exception:
+                master_days_for_src = set()
+
+        if os.path.isdir(staged_rep_dir):
+            for day_dir in sorted(os.listdir(staged_rep_dir)):
+                if day_dir in master_days_for_src:
+                    continue
+                staged_file = os.path.join(staged_rep_dir, day_dir, f"{src}.docx")
+                if os.path.isfile(staged_file):
+                    paths_for_src.append(staged_file)
+
+        # Fallback to legacy uploads directory only before storage master/staging is populated
+        if not paths_for_src:
+            src_dir = os.path.join(REPORTS_DIR, src)
+            if os.path.isdir(src_dir):
+                legacy_files = sorted(f for f in os.listdir(src_dir) if f.lower().endswith(".docx"))
+                paths_for_src.extend(os.path.join(src_dir, f) for f in legacy_files)
+
+        for fpath in paths_for_src:
             try:
                 ev_part = mine_reports({src: fpath}, horse_names)
                 all_days.update(ev_part.attrs.get("days", []))
@@ -396,102 +509,70 @@ def load_confirmed_races_as_df() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def sync_master_from_ftp_if_configured():
-    """
-    Checks FTP for BSM master file if FTP is configured in env (FTP_HOST).
-    If FTP is not configured or connection fails, falls back gracefully to
-    the local file stored under HRA-backend/data/BSM.xlsx.
-    """
-    ftp_host = os.getenv("FTP_HOST")
-    if not ftp_host:
-        print(f"ℹ️ [BACKEND] FTP not configured / inactive. Using local master file at {DEFAULT_BSM_PATH}")
+def _on_storage_master_updated() -> None:
+    global _cached_raw_bsm_rows, _history_bsm_cache
+    with _history_cache_lock:
+        _history_bsm_cache = None
+    _cached_raw_bsm_rows = None
+    _bump_data_version()
+
+
+def _on_storage_reports_updated() -> None:
+    _bump_data_version()
+
+
+def _run_storage_fetch(trigger_rebuild: bool = True) -> Dict[str, Any]:
+    result = run_folder_ingestion(
+        convert_report_fn=convert_report_to_docx,
+        on_master_updated=_on_storage_master_updated,
+        on_reports_updated=_on_storage_reports_updated,
+    )
+    if trigger_rebuild and (result.get("master_changed") or result.get("reports_changed")):
+        try:
+            get_base_data_and_model()
+        except Exception as e:
+            print(f"⚠️ [STORAGE] Model reload after ingestion failed: {e}")
+    return result
+
+
+def _storage_poll_loop() -> None:
+    interval = int(os.getenv("STORAGE_POLL_INTERVAL_SECONDS", "300"))
+    if interval <= 0:
         return
-
-    try:
-        import ftplib
-        ftp_user = os.getenv("FTP_USER", "anonymous")
-        ftp_pass = os.getenv("FTP_PASS", "")
-        ftp_path = os.getenv("FTP_MASTER_PATH", "BSM.xlsx")
-        print(f"📡 [BACKEND] Connecting to FTP ({ftp_host}) to sync master data...")
-        with ftplib.FTP(ftp_host, timeout=5) as ftp:
-            ftp.login(user=ftp_user, passwd=ftp_pass)
-            os.makedirs(MASTER_DIR, exist_ok=True)
-            with open(DEFAULT_BSM_PATH, "wb") as f:
-                ftp.retrbinary(f"RETR {ftp_path}", f.write)
-            print(f"✅ [BACKEND] Successfully downloaded master data from FTP to {DEFAULT_BSM_PATH}")
-    except Exception as e:
-        print(f"⚠️ [BACKEND] FTP sync failed ({e}). Falling back to local master file at {DEFAULT_BSM_PATH}")
-
-
-def sync_master_from_url_if_needed():
-    """
-    If no master file exists at DEFAULT_BSM_PATH and MASTER_URL is set,
-    downloads the file (following redirects and handling Google Drive direct-download
-    links), validates it with validate_bsm_file(), and saves it as DEFAULT_BSM_PATH.
-    Never logs MASTER_URL.
-    """
-    master_url = (os.getenv("MASTER_URL") or "").strip()
-    if not master_url or os.path.exists(DEFAULT_BSM_PATH):
+    print(f"⏱️ [STORAGE] Python background poller started (every {interval}s, backend={os.getenv('STORAGE_BACKEND', 'local')}).")
+    if _poll_stop_event.wait(interval):
         return
-
-    os.makedirs(MASTER_DIR, exist_ok=True)
-    temp_path = os.path.join(MASTER_DIR, f"temp_url_{datetime.now().timestamp()}.xlsx")
-    try:
-        print("🌐 [BACKEND] No local master file found. Downloading master dataset from MASTER_URL...")
-        cj = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(cj),
-            urllib.request.HTTPRedirectHandler(),
-        )
-        opener.addheaders = [("User-Agent", "Mozilla/5.0")]
-
-        with opener.open(master_url, timeout=60) as resp:
-            data = resp.read()
-
-        # Handle Google Drive virus-scan confirmation HTML page if returned
-        head = data[:512].lstrip().lower()
-        if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
-            html = data.decode("utf-8", errors="ignore")
-            action_m = re.search(r'<form[^>]+action="([^"]+)"', html, re.I)
-            if action_m:
-                action_url = action_m.group(1).replace("&amp;", "&")
-                inputs = dict(re.findall(r'<input[^>]+type="hidden"[^>]+name="([^"]+)"[^>]+value="([^"]*)"', html, re.I))
-                if inputs:
-                    qs = urllib.parse.urlencode(inputs)
-                    sep = "&" if "?" in action_url else "?"
-                    confirm_url = f"{action_url}{sep}{qs}"
-                    with opener.open(confirm_url, timeout=60) as resp2:
-                        data = resp2.read()
-
-        if not data:
-            raise ValueError("Downloaded master file is empty (0 bytes).")
-
-        with open(temp_path, "wb") as f:
-            f.write(data)
-
-        validate_bsm_file(temp_path)
-        shutil.move(temp_path, DEFAULT_BSM_PATH)
-        print(f"✅ [BACKEND] Validated and saved master dataset from MASTER_URL to {DEFAULT_BSM_PATH}")
-    except Exception as e:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        print(f"⚠️ [BACKEND] Failed to download/validate master dataset from MASTER_URL: {e}")
+    while not _poll_stop_event.is_set():
+        try:
+            res = _run_storage_fetch()
+            if res.get("saved") or res.get("errors") or res.get("warnings"):
+                print(
+                    f"📦 [STORAGE] Poll complete: saved={res.get('saved')}, "
+                    f"skipped={res.get('skipped')}, errors={res.get('errors')}"
+                )
+        except Exception as exc:
+            print(f"⚠️ [STORAGE] Background poll error: {exc}")
+        if _poll_stop_event.wait(interval):
+            break
 
 
 def get_base_data_and_model(force_reload: bool = False):
-    global _cached_bsm, _cached_model, _cached_ev, _cached_raw_bsm_rows, _training_info, _trained_reports_version
+    global _cached_bsm, _cached_model, _cached_ev, _cached_raw_bsm_rows, _training_info, _trained_data_version
     with _model_lock:
         with _version_lock:
-            target_version = _reports_version
-        needs_reload = _cached_bsm is None or (_trained_reports_version != target_version) or force_reload
+            target_version = _data_version
+            needs_reload = _cached_bsm is None or (_trained_data_version != target_version) or force_reload
+        bsm_path = _default_bsm_path()
         if needs_reload:
-            sync_master_from_ftp_if_configured()
-            sync_master_from_url_if_needed()
-        if needs_reload and os.path.exists(DEFAULT_BSM_PATH):
-            print(f"📂 [BACKEND] Loading baseline historical BSM dataset from {DEFAULT_BSM_PATH}...")
-            validate_bsm_file(DEFAULT_BSM_PATH)
-            raw_bsm = load_bsm(DEFAULT_BSM_PATH)
-            _cached_raw_bsm_rows = None  # reset raw MIS cache so it reloads cleanly from DEFAULT_BSM_PATH
+            try:
+                sync_master_from_storage()
+            except Exception as sync_err:
+                print(f"⚠️ [STORAGE] Storage master sync skipped/failed ({sync_err}); using local files if present.")
+        if needs_reload and os.path.exists(bsm_path):
+            print(f"📂 [BACKEND] Loading baseline historical BSM dataset from {bsm_path}...")
+            validate_bsm_file(bsm_path)
+            raw_bsm = load_bsm(bsm_path)
+            _cached_raw_bsm_rows = None
             use_confirmed = is_use_confirmed_races_enabled()
             confirmed_df = load_confirmed_races_as_df() if use_confirmed else pd.DataFrame()
 
@@ -508,7 +589,7 @@ def get_base_data_and_model(force_reload: bool = False):
 
             print(
                 f"⚡ [BACKEND] Training hybrid RatingModel on {len(_cached_bsm)} runs "
-                f"with {len(_cached_ev)} report events (USE_CONFIRMED_RACES={use_confirmed})..."
+                f"with {len(_cached_ev)} report events (USE_CONFIRMED_RACES={use_confirmed}, v={target_version})..."
             )
             feat = build_features(_cached_bsm, _cached_ev)
             _cached_model = RatingModel(use_text=True).fit(feat[~feat["is_target"]])
@@ -516,6 +597,9 @@ def get_base_data_and_model(force_reload: bool = False):
             valid_dates = _cached_bsm["d"].dropna()
             min_date = str(valid_dates.min().date()) if not valid_dates.empty else "N/A"
             max_date = str(valid_dates.max().date()) if not valid_dates.empty else "N/A"
+
+            with _version_lock:
+                _trained_data_version = target_version
 
             _training_info = {
                 "master_entries": len(_cached_bsm),
@@ -527,13 +611,11 @@ def get_base_data_and_model(force_reload: bool = False):
                 "min_date": min_date,
                 "max_date": max_date,
                 "trained_at": datetime.now().isoformat(),
+                "trained_data_version": _trained_data_version,
             }
-            with _version_lock:
-                if _reports_version == target_version:
-                    _trained_reports_version = target_version
             print(
                 f"✅ [BACKEND] Hybrid RatingModel ready! ({len(_cached_bsm)} entries, "
-                f"{len(_cached_ev)} report events, {min_date} to {max_date})"
+                f"{len(_cached_ev)} report events, {min_date} to {max_date}, v={_trained_data_version})"
             )
 
         return _cached_bsm, _cached_model
@@ -541,7 +623,22 @@ def get_base_data_and_model(force_reload: bool = False):
 
 @app.on_event("startup")
 def startup_event():
+    global _poll_thread
+    # Ephemeral disk recovery: restore master/ and rebuild staged copies from incoming/* before loading model
+    try:
+        _run_storage_fetch(trigger_rebuild=False)
+    except Exception as exc:
+        print(f"⚠️ [STORAGE] Startup recovery skipped/failed ({exc}); continuing with local state.")
     get_base_data_and_model()
+    if _poll_thread is None or not _poll_thread.is_alive():
+        _poll_stop_event.clear()
+        _poll_thread = threading.Thread(target=_storage_poll_loop, daemon=True, name="hra-storage-poller")
+        _poll_thread.start()
+
+
+@app.on_event("shutdown")
+def shutdown_event():
+    _poll_stop_event.set()
 
 
 @app.post("/api/upload-master")
@@ -591,7 +688,8 @@ async def upload_master(file: UploadFile = File(...)):
     with _history_cache_lock:
         _history_bsm_cache = None
 
-    bsm, _ = get_base_data_and_model(force_reload=True)
+    _bump_data_version()
+    bsm, _ = get_base_data_and_model()
 
     return {
         "success": True,
@@ -635,9 +733,7 @@ async def upload_report(
 
         convert_report_to_docx(raw_path, dst_docx_path)
 
-        global _reports_version
-        with _version_lock:
-            _reports_version += 1
+        _bump_data_version()
 
         return {
             "success": True,
@@ -653,43 +749,394 @@ async def upload_report(
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def _bsm_rows_sha256(ws, max_row: int, max_col: int = 22) -> str:
+    """Computes an exact SHA-256 digest over cell values, Python types, and number formats for rows 1..max_row."""
+    h = hashlib.sha256()
+    for r in range(1, max_row + 1):
+        for c in range(1, max_col + 1):
+            cell = ws.cell(r, c)
+            v = cell.value
+            nf = cell.number_format or "General"
+            if isinstance(v, datetime):
+                v_repr = v.isoformat()
+            else:
+                v_repr = repr(v)
+            h.update(f"{r},{c}|{type(v).__name__}|{v_repr}|{nf}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _parse_ddmmyyyy_str(raw_date: Any) -> tuple[datetime, str]:
+    txt = str(raw_date or "").strip()
+    dt = pd.to_datetime(txt, format="%d/%m/%Y", errors="coerce")
+    if pd.isna(dt):
+        dt = pd.to_datetime(txt, errors="coerce")
+    if pd.isna(dt):
+        raise ValueError(f"Invalid race_date for master BSM append: {raw_date!r}")
+    py_dt = dt.to_pydatetime()
+    return py_dt, py_dt.strftime("%d/%m/%Y")
+
+
+def _clean_num_cell(val: Any) -> Optional[Any]:
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return None
+    if isinstance(val, bool):
+        return int(val)
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        return int(round(val)) if abs(val - round(val)) < 1e-9 else val
+    txt = str(val).strip()
+    if not txt or txt in ("-", "—", "WDR", "*", "*-*"):
+        return None
+    try:
+        f = float(txt)
+        if np.isnan(f):
+            return None
+        return int(round(f)) if abs(f - round(f)) < 1e-9 else f
+    except Exception:
+        return txt
+
+
+def _clean_int_cell(val: Any) -> Optional[int]:
+    num = _clean_num_cell(val)
+    if isinstance(num, (int, float)):
+        return int(round(num))
+    return None
+
+
+def _clean_verdict_cell(val: Any) -> Optional[Any]:
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return None
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        return int(round(val)) if abs(val - round(val)) < 1e-9 else val
+    txt = str(val).strip()
+    if not txt or txt in ("-", "—"):
+        return None
+    if re.fullmatch(r"\d+", txt):
+        return int(txt)
+    return txt
+
+
+def _clean_pent_num_cell(val: Any) -> Optional[Any]:
+    """Condition 2: penetrometer as number matching numeric columns."""
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return None
+    if isinstance(val, (int, float)):
+        return int(round(val)) if abs(val - round(val)) < 1e-9 else float(val)
+    num = first_number(val)
+    if np.isnan(num):
+        return None
+    return int(round(num)) if abs(num - round(num)) < 1e-9 else float(num)
+
+
+def _clean_str_cell(val: Any) -> Optional[str]:
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return None
+    txt = str(val).strip()
+    return txt if txt and txt != "—" else None
+
+
+def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Appends confirmed handicapper race rows to the END of master BSM.xlsx in date order.
+    Guarantees:
+      - Lock (thread + fcntl.flock)
+      - Backup copy before append
+      - Dedup on (dd/mm/yyyy date, race_no, HorseName)
+      - chgrat blank (None) when final decision == 0; aborts if any decision missing
+      - SHA-256 verification that rows 1..orig_max_row are byte-for-byte identical
+      - Atomic write via temp file + os.replace, then storage.update("master/BSM.xlsx")
+      - Marks model needing rebuild via _bump_data_version() without retraining inside confirm
+    """
+    raw_entries = payload.get("entries")
+    if not isinstance(raw_entries, list) or len(raw_entries) == 0:
+        raise ValueError("Confirmed race payload contains no entries.")
+
+    race_dt, race_date_dmy = _parse_ddmmyyyy_str(payload.get("race_date"))
+    try:
+        race_no = int(payload.get("race_no"))
+        if race_no <= 0:
+            raise ValueError()
+    except Exception:
+        raise ValueError(f"Invalid race_no for master BSM append: {payload.get('race_no')!r}")
+
+    venue = _clean_str_cell(payload.get("venue")) or "BNG"
+    season = _clean_str_cell(payload.get("season")) or "2026-27"
+    category = _clean_str_cell(payload.get("category"))
+    distance = _clean_int_cell(payload.get("distance"))
+    if not category or not distance:
+        raise ValueError("Missing category or distance for master BSM append.")
+
+    # Strict validation: decision must exist for every entry (no silent fallback)
+    prepared_entries: List[Tuple[tuple, tuple, List[Any]]] = []
+    for entry in raw_entries:
+        horse_name = _clean_str_cell(entry.get("horse_name"))
+        if not horse_name:
+            raise ValueError("Confirmed entry missing horse_name.")
+
+        if "confirmed_change" not in entry or entry.get("confirmed_change") is None:
+            raise ValueError(
+                f"Missing handicapper final decision (confirmed_change) for '{horse_name}'; aborting master BSM append."
+            )
+        try:
+            chg_f = float(entry["confirmed_change"])
+            if np.isnan(chg_f):
+                raise ValueError()
+            chg_int = int(round(chg_f))
+        except Exception:
+            raise ValueError(f"Invalid confirmed_change {entry.get('confirmed_change')!r} for '{horse_name}'.")
+
+        # Condition 2: write BLANK cell (None) when final change is 0
+        chgrat_cell = None if chg_int == 0 else chg_int
+
+        cardno_val = _clean_int_cell(entry.get("cardno"))
+        # currat must come from race extras, never calculated
+        currat_raw = entry.get("currat") if entry.get("currat") is not None else entry.get("current_rating")
+        currat_val = _clean_int_cell(currat_raw)
+        hw_val = _clean_num_cell(entry.get("horse_weight"))
+        shoe_val = _clean_str_cell(entry.get("shoes"))
+        gate_val = _clean_int_cell(entry.get("gate"))
+        wdecl_val = _clean_num_cell(entry.get("weight_declare"))
+        jockey_val = _clean_str_cell(entry.get("jockey"))
+        wcar_val = _clean_num_cell(entry.get("weight_carried"))
+        place_raw = _clean_int_cell(entry.get("placing"))
+        place_val = place_raw if (place_raw is not None and place_raw > 0) else None
+        timing_val = _clean_str_cell(entry.get("timing"))
+        verdict_val = _clean_verdict_cell(entry.get("verdict"))
+        trainer_val = _clean_str_cell(entry.get("trainer"))
+        pent_val = _clean_pent_num_cell(entry.get("penetrometer"))
+        rail_val = _clean_str_cell(entry.get("railing"))
+
+        row_values = [
+            venue,           # 1 venue (str)
+            race_date_dmy,   # 2 racedate (dd/mm/yyyy str)
+            season,          # 3 raceseason (str)
+            category,        # 4 racecategory (str)
+            race_no,         # 5 raceno (int)
+            cardno_val,      # 6 cardno (int | None)
+            distance,        # 7 distance (int)
+            currat_val,      # 8 currat (int | None from race extras)
+            horse_name,      # 9 HorseName (str)
+            hw_val,          # 10 horswgt (int/float/str | None)
+            shoe_val,        # 11 shoe (str | None)
+            gate_val,        # 12 startstall (int | None)
+            wdecl_val,       # 13 weighthd (int/float | None)
+            jockey_val,      # 14 jockey (str | None)
+            wcar_val,        # 15 weightcd (int/float | None)
+            place_val,       # 16 placing (int | None)
+            timing_val,      # 17 Timing (str | None)
+            verdict_val,     # 18 Verdict (int/str | None)
+            chgrat_cell,     # 19 chgrat (int | None — BLANK if 0)
+            trainer_val,     # 20 trainer (str | None)
+            pent_val,        # 21 pent (int/float number | None)
+            rail_val,        # 22 Railing Position (str | None)
+        ]
+        dedup_key = (race_date_dmy, race_no, horse_name.strip().upper())
+        sort_key = (race_dt, race_no, cardno_val if cardno_val is not None else 9999, horse_name.upper())
+        prepared_entries.append((sort_key, dedup_key, row_values))
+
+    prepared_entries.sort(key=lambda x: x[0])
+
+    data_dir = _data_dir()
+    arch_dir = _archive_dir()
+    bsm_path = _default_bsm_path()
+    os.makedirs(data_dir, exist_ok=True)
+    lock_path = os.path.join(data_dir, ".bsm.lock")
+
+    with _bsm_append_lock:
+        with open(lock_path, "w") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                if not os.path.isfile(bsm_path):
+                    sync_master_from_storage()
+                if not os.path.isfile(bsm_path):
+                    raise FileNotFoundError(f"Master BSM file not found at {bsm_path}")
+
+                # 1. Backup copy before each append
+                backup_dir = os.path.join(arch_dir, "backups")
+                os.makedirs(backup_dir, exist_ok=True)
+                backup_path = os.path.join(
+                    backup_dir,
+                    f"BSM_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.xlsx",
+                )
+                shutil.copy2(bsm_path, backup_path)
+
+                # 2. Load master workbook and snapshot pre-write SHA-256 of all existing rows
+                wb = openpyxl.load_workbook(bsm_path, data_only=False)
+                ws = wb.worksheets[0]
+                orig_max_row = ws.max_row
+                if ws.max_column != len(STANDARD_BSM_COLUMNS):
+                    wb.close()
+                    raise ValueError(
+                        f"Master BSM expected {len(STANDARD_BSM_COLUMNS)} columns, found {ws.max_column}"
+                    )
+
+                pre_digest = _bsm_rows_sha256(ws, orig_max_row, len(STANDARD_BSM_COLUMNS))
+
+                existing_keys = set()
+                for r in range(2, orig_max_row + 1):
+                    rv_date = ws.cell(r, 2).value
+                    r_dt = pd.to_datetime(rv_date, format="%d/%m/%Y", errors="coerce")
+                    if pd.isna(r_dt):
+                        r_dt = pd.to_datetime(rv_date, errors="coerce")
+                    d_str = r_dt.strftime("%d/%m/%Y") if pd.notna(r_dt) else str(rv_date or "").strip()
+                    rv_no = _clean_int_cell(ws.cell(r, 5).value)
+                    rv_horse = str(ws.cell(r, 9).value or "").strip().upper()
+                    if d_str and rv_no is not None and rv_horse:
+                        existing_keys.add((d_str, rv_no, rv_horse))
+
+                # Clone font from last existing row (Calibri 11pt)
+                tmpl_font = ws.cell(orig_max_row, 1).font if orig_max_row >= 2 else None
+                base_font = (
+                    Font(name=tmpl_font.name or "Calibri", size=tmpl_font.size or 11)
+                    if tmpl_font is not None
+                    else Font(name="Calibri", size=11)
+                )
+                left_align = Alignment(horizontal="left")
+
+                appended_rows = 0
+                skipped_rows = 0
+                seen_batch = set()
+                next_row_idx = orig_max_row + 1
+
+                for _, dedup_key, row_values in prepared_entries:
+                    if dedup_key in existing_keys or dedup_key in seen_batch:
+                        skipped_rows += 1
+                        continue
+                    seen_batch.add(dedup_key)
+
+                    for c_idx, val in enumerate(row_values, start=1):
+                        cell = ws.cell(row=next_row_idx, column=c_idx, value=val)
+                        cell.font = Font(name=base_font.name, size=base_font.size)
+                        cell.number_format = "General"
+                        if val is not None:
+                            cell.alignment = Alignment(horizontal=left_align.horizontal)
+                    next_row_idx += 1
+                    appended_rows += 1
+
+                if appended_rows == 0:
+                    wb.close()
+                    gc.collect()
+                    return {
+                        "appended_rows": 0,
+                        "skipped_rows": skipped_rows,
+                        "orig_max_row": orig_max_row,
+                        "new_max_row": orig_max_row,
+                        "digest_verified": True,
+                        "pre_digest": pre_digest,
+                        "post_digest": pre_digest,
+                        "backup_path": backup_path,
+                    }
+
+                # 3. Save to temp file, re-open & prove earlier rows 1..orig_max_row are identical
+                tmp_bsm = os.path.join(data_dir, f".BSM_{uuid.uuid4().hex}.xlsx")
+                try:
+                    wb.save(tmp_bsm)
+                finally:
+                    wb.close()
+                    gc.collect()
+
+                verify_wb = openpyxl.load_workbook(tmp_bsm, data_only=False)
+                try:
+                    verify_ws = verify_wb.worksheets[0]
+                    post_digest = _bsm_rows_sha256(verify_ws, orig_max_row, len(STANDARD_BSM_COLUMNS))
+                    new_max_row = verify_ws.max_row
+                finally:
+                    verify_wb.close()
+                    gc.collect()
+
+                if post_digest != pre_digest or new_max_row != orig_max_row + appended_rows:
+                    if os.path.exists(tmp_bsm):
+                        os.remove(tmp_bsm)
+                    raise RuntimeError(
+                        "Master BSM verification aborted: earlier rows digest mismatch or unexpected row count."
+                    )
+
+                # 4. Atomic swap local file, then push update to remote storage (never create on Drive)
+                os.replace(tmp_bsm, bsm_path)
+                try:
+                    st = get_storage()
+                    remote_master = st.find_file(FOLDER_MASTER, "BSM.xlsx")
+                    if remote_master is not None:
+                        st.update(f"{FOLDER_MASTER}/BSM.xlsx", bsm_path, file_id=remote_master.id)
+                    elif st.backend_name != "gdrive":
+                        st.update(f"{FOLDER_MASTER}/BSM.xlsx", bsm_path)
+                except Exception as sync_err:
+                    print(f"⚠️ [STORAGE] Remote master/BSM.xlsx update note: {sync_err}")
+
+                global _cached_raw_bsm_rows, _history_bsm_cache
+                with _history_cache_lock:
+                    _history_bsm_cache = None
+                _cached_raw_bsm_rows = None
+                _bump_data_version()
+
+                return {
+                    "appended_rows": appended_rows,
+                    "skipped_rows": skipped_rows,
+                    "orig_max_row": orig_max_row,
+                    "new_max_row": new_max_row,
+                    "digest_verified": True,
+                    "pre_digest": pre_digest,
+                    "post_digest": post_digest,
+                    "backup_path": backup_path,
+                }
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+class FinalizeDayReportsPayload(BaseModel):
+    race_date: str
+
+
+@app.post("/api/finalize-day-reports")
+def finalize_day_reports(payload: FinalizeDayReportsPayload):
+    """
+    Appends all 4 report types for a fully confirmed race day to master/<type>.docx
+    (or appends date + 'No report uploaded on this date' if absent). Marks model needing rebuild.
+    """
+    try:
+        return finalize_day_reports_in_master(
+            payload.race_date,
+            on_reports_updated=_on_storage_reports_updated,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Master report append failed: {exc}")
+
+
 @app.post("/api/sync-confirmed-race")
 def sync_confirmed_race(payload: Dict[str, Any]):
     """
-    Receives confirmed handicapper decisions for a race, persists them,
-    and updates the training dataset so the model continuously learns.
+    Appends confirmed handicapper race rows directly to Master BSM.xlsx under lock,
+    marks the model as needing a rebuild via _data_version, and NEVER retrains inside confirm.
     """
-    os.makedirs(MASTER_DIR, exist_ok=True)
-    all_confirmed = []
-    if os.path.exists(CONFIRMED_RACES_PATH):
-        try:
-            with open(CONFIRMED_RACES_PATH, "r", encoding="utf-8") as f:
-                all_confirmed = json.load(f)
-                if not isinstance(all_confirmed, list):
-                    all_confirmed = []
-        except Exception:
-            all_confirmed = []
+    try:
+        append_res = append_confirmed_race_to_bsm(payload)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except FileNotFoundError as fe:
+        raise HTTPException(status_code=404, detail=str(fe))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Master BSM append failed: {exc}")
 
     venue = payload.get("venue", "BNG")
-    r_date = payload.get("race_date")
     r_no = payload.get("race_no")
-
-    all_confirmed = [
-        r for r in all_confirmed
-        if not (r.get("venue") == venue and r.get("race_date") == r_date and r.get("race_no") == r_no)
-    ]
-    all_confirmed.append(payload)
-
-    with open(CONFIRMED_RACES_PATH, "w", encoding="utf-8") as f:
-        json.dump(all_confirmed, f, indent=2)
-
-    if is_use_confirmed_races_enabled():
-        get_base_data_and_model(force_reload=True)
+    with _version_lock:
+        needs_rebuild = _data_version != _trained_data_version
 
     return {
         "success": True,
-        "message": f"Confirmed decisions for {venue} Race #{r_no} saved.",
-        "total_confirmed_races": len(all_confirmed),
+        "message": (
+            f"Appended {append_res['appended_rows']} row(s) for {venue} Race #{r_no} to Master BSM "
+            f"(skipped {append_res['skipped_rows']} existing)."
+        ),
+        **append_res,
+        "needs_rebuild": needs_rebuild,
         "use_confirmed_races": is_use_confirmed_races_enabled(),
     }
 
@@ -699,10 +1146,11 @@ def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
     global _cached_raw_bsm_rows
     if _cached_raw_bsm_rows is not None:
         return _cached_raw_bsm_rows
-    if not os.path.exists(DEFAULT_BSM_PATH):
+    bsm_path = _default_bsm_path()
+    if not os.path.exists(bsm_path):
         return []
 
-    df = read_bsm_standard_df(DEFAULT_BSM_PATH)
+    df = read_bsm_standard_df(bsm_path)
     if df.empty:
         _cached_raw_bsm_rows = []
         return _cached_raw_bsm_rows
@@ -811,16 +1259,82 @@ def get_master_records():
     }
 
 
+class StorageAckItem(BaseModel):
+    sha256: str
+    status: str = "PROCESSED"
+
+
+class StorageAckPayload(BaseModel):
+    hashes: List[str] = []
+    acks: List[StorageAckItem] = []
+
+
+@app.get("/api/storage/status")
+def storage_status():
+    """Returns read-only storage backend configuration, folder counts, master sync state, and recent poll status."""
+    return {
+        "success": True,
+        **get_storage_status_snapshot(),
+    }
+
+
+@app.post("/api/storage/fetch-now")
+def storage_fetch_now():
+    """Runs one immediate storage ingestion scan across incoming/* and master/."""
+    try:
+        result = _run_storage_fetch()
+        status = get_storage_status_snapshot()
+        return {
+            **result,
+            "status": status,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/storage/pending-sync")
+def storage_pending_sync():
+    """Returns ingested files awaiting Postgres database synchronization."""
+    items = []
+    for rec in get_pending_db_sync():
+        out = {k: v for k, v in rec.items() if k != "storage_item"}
+        sp = rec.get("stagedPath")
+        if rec.get("fileType") == "RACE" and sp and os.path.isfile(sp):
+            with open(sp, "rb") as rf:
+                out["contentBase64"] = base64.b64encode(rf.read()).decode("ascii")
+        items.append(out)
+    return {"success": True, "items": items}
+
+
+@app.post("/api/storage/ack-sync")
+def storage_ack_sync(payload: StorageAckPayload):
+    """Marks pending Postgres sync hashes as acknowledged and moves confirmed RACE files to processed/."""
+    ack_dicts = [a.model_dump() for a in payload.acks]
+    removed = ack_pending_db_sync(hashes=payload.hashes, acks=ack_dicts)
+    return {"success": True, "acknowledged": removed}
+
+
 @app.get("/api/model-info")
 def get_model_info():
     """Read-only metadata about the active training set and stored report files (never triggers rebuild)."""
     is_loaded = _cached_bsm is not None and not _cached_bsm.empty
     master_entries = len(_cached_bsm) if is_loaded else 0
-    if not is_loaded and os.path.exists(DEFAULT_BSM_PATH):
+    bsm_path = _default_bsm_path()
+    if not is_loaded and os.path.exists(bsm_path):
         lookup = get_horse_run_dates_lookup()
         master_entries = sum(len(v) for v in lookup.values())
         is_loaded = master_entries > 0
     loaded_sources = get_loaded_report_sources()
+    with _version_lock:
+        dv = _data_version
+        tv = _trained_data_version
+    with _accuracy_lock:
+        latest_acc = _accuracy_cache.get((tv, "2026-05-01"))
+        if latest_acc is None:
+            for (v, _sp), val in _accuracy_cache.items():
+                if v == tv:
+                    latest_acc = val
+                    break
     return {
         "success": True,
         "master_data_loaded": is_loaded,
@@ -829,7 +1343,12 @@ def get_model_info():
         "report_events_loaded": _training_info.get("report_events_loaded", 0),
         "loaded_report_sources": loaded_sources,
         "use_confirmed_races": _training_info.get("use_confirmed_races", is_use_confirmed_races_enabled()),
+        "data_version": dv,
+        "trained_data_version": tv,
+        "needs_rebuild": dv != tv,
         "training_info": _training_info,
+        "latest_accuracy": latest_acc,
+        "measured_at": latest_acc.get("measured_at") if latest_acc else None,
     }
 
 
@@ -942,57 +1461,186 @@ def health():
     }
 
 
+def _parse_validate_output(stdout_text: str) -> Dict[str, Any]:
+    """Parses chronological hold-out summary printed by btc_rating_model.validate()."""
+    train_count = 0
+    test_count = 0
+    benchmarks: List[Dict[str, Any]] = []
+    header_m = re.search(
+        r"Hold-out:\s*train\s*<\s*\S+\s*\((\d+)\s*rows\)\s*\|\s*test\s*>=\s*\S+\s*\((\d+)\s*rows\)",
+        stdout_text,
+    )
+    if header_m:
+        train_count = int(header_m.group(1))
+        test_count = int(header_m.group(2))
+
+    row_rx = re.compile(r"^(.+?)\s{2,}([\d.]+|nan)\s+([\d.]+|nan)%\s+([\d.]+|nan)%\s*$", re.I)
+    for line in stdout_text.splitlines():
+        m = row_rx.match(line.rstrip())
+        if not m:
+            continue
+        benchmarks.append({
+            "model": m.group(1).strip(),
+            "mae": None if m.group(2).lower() == "nan" else float(m.group(2)),
+            "exact_pct": None if m.group(3).lower() == "nan" else float(m.group(3)),
+            "within2_pct": None if m.group(4).lower() == "nan" else float(m.group(4)),
+        })
+    return {
+        "train_count": train_count,
+        "test_count": test_count,
+        "benchmarks": benchmarks,
+    }
+
+
+def _compute_and_cache_accuracy(
+    bsm: pd.DataFrame,
+    ev: pd.DataFrame,
+    model_version: int,
+    split: str = "2026-05-01",
+) -> Dict[str, Any]:
+    """
+    Runs btc_rating_model.validate() once per rebuilt model version and caches the result
+    with a measured_at timestamp.
+    """
+    feat = build_features(bsm, ev)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        btc_validate(feat, split=split)
+    parsed = _parse_validate_output(buf.getvalue())
+
+    tr = feat[(~feat["is_target"]) & (feat["d"] < split)]
+    te = feat[(~feat["is_target"]) & (feat["d"] >= split) & feat["runner"] & feat["y"].notna() & (feat["rat"] > 0)]
+
+    hybrid_bench = next(
+        (b for b in parsed["benchmarks"] if b["model"].startswith("Hybrid: rule")),
+        None,
+    )
+    blind_bench = next(
+        (b for b in parsed["benchmarks"] if "same-day reports unavailable" in b["model"].lower()),
+        None,
+    )
+
+    within1_pct = 0.0
+    mae = hybrid_bench["mae"] if hybrid_bench and hybrid_bench["mae"] is not None else 0.0
+    exact_pct = hybrid_bench["exact_pct"] if hybrid_bench and hybrid_bench["exact_pct"] is not None else 0.0
+    within2_pct = hybrid_bench["within2_pct"] if hybrid_bench and hybrid_bench["within2_pct"] is not None else 0.0
+
+    if len(te) > 0 and len(tr[tr["runner"]]) > 0:
+        m = RatingModel(use_text=True).fit(tr[tr["runner"]])
+        pred = m.predict(te)["rec"]
+        err = pred.values - te["y"].values
+        within1_pct = round(float(np.mean(np.abs(err) <= 1) * 100), 1)
+        if hybrid_bench is None:
+            mae = round(float(np.abs(err).mean()), 2)
+            exact_pct = round(float(np.mean(err == 0) * 100), 1)
+            within2_pct = round(float(np.mean(np.abs(err) <= 2) * 100), 1)
+
+    train_count = parsed["train_count"] or len(tr)
+    test_count = parsed["test_count"] or len(te)
+
+    entry = {
+        "success": True,
+        "train_count": int(train_count),
+        "test_count": int(test_count),
+        "split_date": split,
+        "mae": mae,
+        "exact_pct": exact_pct,
+        "within1_pct": within1_pct,
+        "within2_pct": within2_pct,
+        "benchmarks": parsed["benchmarks"],
+        "same_day_unavailable": blind_bench,
+        "model_version": int(model_version),
+        "measured_at": datetime.now().isoformat(),
+    }
+
+    stale_keys = [k for k in list(_accuracy_cache.keys()) if k[0] != model_version]
+    for k in stale_keys:
+        _accuracy_cache.pop(k, None)
+    _accuracy_cache[(model_version, split)] = entry
+    return entry
+
+
 @app.get("/api/accuracy")
 def get_model_accuracy(split: str = "2026-05-01"):
     """
-    Returns chronological hold-out validation metrics for the BTC hybrid model
-    using the exact same master + report events data as training.
+    Returns chronological hold-out validation metrics computed via btc_rating_model.validate()
+    and cached once per model rebuild with a measured_at timestamp.
     """
     bsm, _ = get_base_data_and_model()
     if bsm is None:
         raise HTTPException(status_code=500, detail="Master history dataset is not loaded.")
 
-    try:
-        names = set(bsm["horse"].dropna().astype(str).str.strip())
-        ev = _cached_ev if _cached_ev is not None else load_all_report_events(names)
-        feat = build_features(bsm, ev)
-        tr = feat[(~feat["is_target"]) & (feat["d"] < split)]
-        te = feat[(~feat["is_target"]) & (feat["d"] >= split) & feat["runner"] & feat["y"].notna() & (feat["rat"] > 0)]
+    with _version_lock:
+        dv = _data_version
+        tv = _trained_data_version
 
-        from btc_rating_model import RuleTable
-        rule = RuleTable().fit(tr[tr["runner"] & tr["y"].notna()])
-        te = te.copy()
-        te["base"] = rule.base(te)
+    cache_key = (tv, split)
+    with _accuracy_lock:
+        cached = _accuracy_cache.get(cache_key)
+        if cached is not None:
+            return {
+                **cached,
+                "cached": True,
+                "needs_rebuild": dv != tv,
+            }
 
-        m = RatingModel(use_text=True).fit(tr[tr["runner"]])
-        pred = m.predict(te)["rec"]
-        err = pred.values - te["y"].values
+        try:
+            names = set(bsm["horse"].dropna().astype(str).str.strip())
+            ev = _cached_ev if _cached_ev is not None else load_all_report_events(names)
+            fresh = _compute_and_cache_accuracy(bsm, ev, tv, split=split)
+            return {
+                **fresh,
+                "cached": False,
+                "needs_rebuild": dv != tv,
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
 
-        mae = float(np.abs(err).mean())
-        exact_pct = float(np.mean(err == 0) * 100)
-        within1_pct = float(np.mean(np.abs(err) <= 1) * 100)
-        within2_pct = float(np.mean(np.abs(err) <= 2) * 100)
 
-        return {
-            "success": True,
-            "train_count": len(tr),
-            "test_count": len(te),
-            "split_date": split,
-            "mae": round(mae, 2),
-            "exact_pct": round(exact_pct, 1),
-            "within1_pct": round(within1_pct, 1),
-            "within2_pct": round(within2_pct, 1),
-        }
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+def _rate_bwm_with_before_day_safeguard(
+    bsm_all: pd.DataFrame,
+    bwm_df: pd.DataFrame,
+    ev: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    SAFEGUARD (Condition 1): For each distinct target race day, trains RatingModel ONLY on
+    master rows dated strictly BEFORE that race day (d < target_day), without modifying
+    btc_rating_model.py, so remaining races of a day never learn from that day's already confirmed races.
+    """
+    valid_days = sorted(bwm_df["d"].dropna().dt.normalize().unique())
+    if not valid_days:
+        all_rows = pd.concat([bsm_all, bwm_df], ignore_index=True)
+        all_rows["horse"] = all_rows["horse"].astype(str).str.strip()
+        feat = build_features(all_rows, ev)
+        m = RatingModel(use_text=True).fit(feat[~feat["is_target"]])
+        tgt = feat[feat["is_target"]].copy()
+        tgt = m.predict(tgt)
+        tgt["text_eff"] = m.text_effect(tgt)
+        tgt["rule_base"] = m.rule.base(tgt)
+        return tgt.sort_values("src_row")
+
+    rated_parts = []
+    for target_day in valid_days:
+        bsm_prior = bsm_all[bsm_all["d"].dt.normalize() < target_day].copy()
+        bwm_day = bwm_df[bwm_df["d"].dt.normalize() == target_day].copy()
+        all_rows = pd.concat([bsm_prior, bwm_day], ignore_index=True)
+        all_rows["horse"] = all_rows["horse"].astype(str).str.strip()
+        feat = build_features(all_rows, ev)
+        m = RatingModel(use_text=True).fit(feat[~feat["is_target"]])
+        tgt_day = feat[feat["is_target"]].copy()
+        tgt_day = m.predict(tgt_day)
+        tgt_day["text_eff"] = m.text_effect(tgt_day)
+        tgt_day["rule_base"] = m.rule.base(tgt_day)
+        rated_parts.append(tgt_day)
+
+    return pd.concat(rated_parts, ignore_index=True).sort_values("src_row")
 
 
 @app.post("/api/predict-meeting")
 def predict_meeting(payload: MeetingPayload):
     """
-    Rates an entire meeting (all races and dates together in one request)
-    by building the DataFrame identically to client's load_bwm() and running
-    build_features, model.predict, text_effect, and justify identically to client's main().
+    Rates an entire meeting by building the DataFrame identically to client's load_bwm()
+    and training strictly on master rows dated BEFORE each target race day.
     """
     bsm, model = get_base_data_and_model()
     if bsm is None or model is None:
@@ -1028,16 +1676,7 @@ def predict_meeting(payload: MeetingPayload):
         names = set(bsm["horse"].dropna().astype(str).str.strip()) | set(bwm["horse"].str.strip())
         ev = load_all_report_events(names)
 
-        all_rows = pd.concat([bsm, bwm], ignore_index=True)
-        all_rows["horse"] = all_rows["horse"].str.strip()
-        feat = build_features(all_rows, ev)
-
-        model = RatingModel(use_text=True).fit(feat[~feat["is_target"]])
-        tgt = feat[feat["is_target"]].copy()
-        tgt = model.predict(tgt)
-        tgt["text_eff"] = model.text_effect(tgt)
-        tgt["rule_base"] = model.rule.base(tgt)
-        tgt = tgt.sort_values("src_row")
+        tgt = _rate_bwm_with_before_day_safeguard(bsm, bwm, ev)
 
         ev_by_h = {h: g for h, g in ev.groupby("horse")} if len(ev) else {}
 
@@ -1129,7 +1768,7 @@ async def rate_meeting(
             raw_p = os.path.join(temp_dir, incidence_file.filename)
             with open(raw_p, "wb") as f:
                 f.write(await incidence_file.read())
-            docx_p = os.path.join(temp_dir, "incident.docx")
+            docx_p = os.path.join(temp_dir, "incidence.docx")
             convert_report_to_docx(raw_p, docx_p)
             report_paths["incident"] = docx_p
 
@@ -1144,31 +1783,20 @@ async def rate_meeting(
             bsm = load_bsm(bsm_path)
             names = set(bsm["horse"].dropna().str.strip()) | set(bwm["horse"].str.strip())
             ev = mine_reports(report_paths, names)
-            all_rows = pd.concat([bsm, bwm], ignore_index=True)
-            all_rows["horse"] = all_rows["horse"].str.strip()
-            feat = build_features(all_rows, ev)
-            model = RatingModel(use_text=True).fit(feat[~feat["is_target"]])
-        elif os.path.exists(DEFAULT_BSM_PATH):
-            bsm, model = get_base_data_and_model()
+        elif os.path.exists(_default_bsm_path()):
+            bsm, _ = get_base_data_and_model()
             names = set(bsm["horse"].dropna().str.strip()) | set(bwm["horse"].str.strip())
             if any(report_paths.values()):
                 ev = mine_reports(report_paths, names)
             else:
                 ev = load_all_report_events(names)
-            all_rows = pd.concat([bsm, bwm], ignore_index=True)
-            all_rows["horse"] = all_rows["horse"].str.strip()
-            feat = build_features(all_rows, ev)
         else:
             raise HTTPException(
                 status_code=400,
                 detail="Master history file (BSM.xlsx) not provided and default not found.",
             )
 
-        tgt = feat[feat["is_target"]].copy()
-        tgt = model.predict(tgt)
-        tgt["text_eff"] = model.text_effect(tgt)
-        tgt["rule_base"] = model.rule.base(tgt)
-        tgt = tgt.sort_values("src_row")
+        tgt = _rate_bwm_with_before_day_safeguard(bsm, bwm, ev)
 
         ev_by_h = {h: g for h, g in ev.groupby("horse")} if len(ev) else {}
 

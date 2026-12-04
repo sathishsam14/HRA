@@ -6,13 +6,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import OverrideDialog from "@/components/OverrideDialog";
-import SharedUploadCards from "@/components/SharedUploadCards";
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, ROLES } from "@/lib/permissions";
 import {
   FileText,
   FileSpreadsheet,
-  Database,
   History,
   AlertTriangle,
   Lock,
@@ -23,8 +21,6 @@ import {
   Send,
   SlidersHorizontal,
   Loader2,
-  Upload,
-  Flag,
   Download,
   Sparkles,
 } from "lucide-react";
@@ -93,11 +89,11 @@ function RatingEngineContent() {
   const initialRaceParam = searchParams.get("race");
 
   const { user } = useAuth();
-  const canUpload = canPerform(user?.role, "UPLOAD_FILES");
   const canOverride = canPerform(user?.role, "OVERRIDE_RATING");
   const canSubmit = canPerform(user?.role, "SUBMIT_RACE");
   const canGenerate = canPerform(user?.role, "GENERATE_RATINGS");
   const isManager = user?.role === ROLES.MANAGER;
+  const [generateWarning, setGenerateWarning] = useState(null);
 
   // Filter state
   const [venueFilter, setVenueFilter] = useState("ALL");
@@ -157,270 +153,6 @@ function RatingEngineContent() {
   const [generatingRating, setGeneratingRating] = useState(false);
   const [ratingsStale, setRatingsStale] = useState(false);
   const [loadedReportSources, setLoadedReportSources] = useState([]);
-
-  // Track uploaded files status in rating engine
-  const [uploadedFilesState, setUploadedFilesState] = useState({
-    RACE: { uploaded: false, fileName: "", detail: "Current race day results (.xlsx)" },
-    STARTER: { uploaded: false, fileName: "", detail: "Optional (.docx, .pdf, .xlsx)" },
-    VETERINARY: { uploaded: false, fileName: "", detail: "Optional (.docx, .pdf, .xlsx)" },
-    INCIDENT: { uploaded: false, fileName: "", detail: "Optional (.docx, .pdf, .xlsx)" },
-    HISTORY: { uploaded: false, fileName: "", detail: "Consolidated previous race history (.xlsx)" },
-    ACTIVE_HORSE: { uploaded: false, fileName: "", detail: "Active Horse Previous perfomance report.xlsx" },
-    COEFFICIENT: { uploaded: false, fileName: "", detail: "Coefficient_Table.xlsx (51 rules)" },
-  });
-
-  const [uploadingFileType, setUploadingFileType] = useState(null);
-
-  // Dedicated state for 4 optional report upload fields
-  const [reportCardsState, setReportCardsState] = useState({
-    STARTER: {
-      label: "Starter",
-      lastUploadedAt: null,
-      fileName: null,
-      uploading: false,
-      uploadingFileName: "",
-      error: null,
-      result: null,
-    },
-    VETERINARY: {
-      label: "Veterinary",
-      lastUploadedAt: null,
-      fileName: null,
-      uploading: false,
-      uploadingFileName: "",
-      error: null,
-      result: null,
-    },
-    INCIDENT: {
-      label: "Incidence",
-      lastUploadedAt: null,
-      fileName: null,
-      uploading: false,
-      uploadingFileName: "",
-      error: null,
-      result: null,
-    },
-    STIPE: {
-      label: "Stipe (Stipendiary Stewards)",
-      lastUploadedAt: null,
-      fileName: null,
-      uploading: false,
-      uploadingFileName: "",
-      error: null,
-      result: null,
-    },
-  });
-
-  // Check existing upload records on mount and after uploads (ADMIN only)
-  const checkExistingUploads = useCallback(async () => {
-    if (!canUpload) return;
-    try {
-      const res = await fetch("/api/upload");
-      if (res.ok) {
-        const data = await res.json();
-        const files = data.files || [];
-        setUploadedFilesState((prev) => {
-          const next = { ...prev };
-          for (const f of files) {
-            const t = f.fileType;
-            if (next[t]) {
-              next[t] = {
-                uploaded: f.status === "PROCESSED" || f.status === "SKIPPED",
-                fileName: f.name || f.fileName,
-                detail: f.name || f.fileName,
-              };
-            }
-          }
-          return next;
-        });
-
-        // Also populate reportCardsState with last upload timestamp & fileName
-        setReportCardsState((prev) => {
-          const next = { ...prev };
-          for (const key of ["STARTER", "VETERINARY", "INCIDENT", "STIPE"]) {
-            const matchedFile = files.find((f) => f.fileType === key);
-            if (matchedFile) {
-              next[key] = {
-                ...next[key],
-                lastUploadedAt: matchedFile.uploadedAt,
-                fileName: matchedFile.name || matchedFile.fileName,
-              };
-            }
-          }
-          return next;
-        });
-      }
-    } catch (err) {
-      console.warn("Could not check uploaded files status:", err);
-    }
-  }, [canUpload]);
-
-  useEffect(() => {
-    if (canUpload) {
-      checkExistingUploads();
-    }
-  }, [canUpload, checkExistingUploads]);
-
-  // Handle direct file upload from race day cards and trigger auto-rating
-  const handleCardFileUpload = async (fileType, file) => {
-    if (!file || !canUpload) return;
-
-    try {
-      setUploadingFileType(fileType);
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("fileType", fileType);
-
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await res.json();
-
-      if (!res.ok || !data.ok) {
-        throw new Error(data.message || data.error || "Failed to process file");
-      }
-
-      const fileLabel =
-        fileType === "RACE"
-          ? "Current Race Data"
-          : fileType === "STARTER"
-          ? "Starter Report"
-          : fileType === "VETERINARY"
-          ? "Veterinary Report"
-          : fileType === "INCIDENT"
-          ? "Incidence Report"
-          : fileType;
-
-      setToastMessage(
-        `${fileLabel} uploaded successfully! Auto-rating and exceptions applied.`
-      );
-      setTimeout(() => setToastMessage(""), 6000);
-
-      await checkExistingUploads();
-      await loadRaces();
-    } catch (err) {
-      console.error("Direct upload error:", err);
-      alert(err.message || "An error occurred during file upload.");
-    } finally {
-      setUploadingFileType(null);
-    }
-  };
-
-  // Handle report upload (.docx, .doc, .pdf, .txt, .xlsx, .xls, .csv) for Starter, Veterinary, Incidence, Stipe
-  const handleReportUpload = async (reportType, file) => {
-    if (!file || !canUpload) return;
-
-    // Reset previous error and result for this card
-    setReportCardsState((prev) => ({
-      ...prev,
-      [reportType]: {
-        ...prev[reportType],
-        uploading: true,
-        uploadingFileName: file.name,
-        error: null,
-      },
-    }));
-
-    const lowerName = file.name.toLowerCase();
-    const validExtensions = [".docx", ".doc", ".pdf", ".txt", ".xlsx", ".xls", ".csv"];
-    const isValidExt = validExtensions.some((ext) => lowerName.endsWith(ext));
-
-    if (!isValidExt) {
-      setReportCardsState((prev) => ({
-        ...prev,
-        [reportType]: {
-          ...prev[reportType],
-          uploading: false,
-          uploadingFileName: "",
-          error: "Invalid file format. Accepted formats: Word, PDF, Excel, CSV, text.",
-        },
-      }));
-      return;
-    }
-
-    if (file.size === 0) {
-      setReportCardsState((prev) => ({
-        ...prev,
-        [reportType]: {
-          ...prev[reportType],
-          uploading: false,
-          uploadingFileName: "",
-          error: "Selected file is empty (0 bytes). Please upload a valid report.",
-        },
-      }));
-      return;
-    }
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("fileType", reportType);
-
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.message || data.error || "Failed to process report file");
-      }
-
-      const result = data.result || {};
-      const totalRemarks = result.totalRemarks ?? result.savedRows ?? 0;
-      const linkedCount = result.linkedCount ?? result.savedRows ?? 0;
-      const unmatchedNames = result.unmatchedNames || [];
-      const format = result.format || (
-        lowerName.endsWith(".docx") || lowerName.endsWith(".doc") ? "Word" :
-        lowerName.endsWith(".pdf") ? "PDF" :
-        lowerName.endsWith(".csv") ? "CSV" :
-        lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls") ? "Excel" :
-        "Text"
-      );
-
-      setReportCardsState((prev) => ({
-        ...prev,
-        [reportType]: {
-          ...prev[reportType],
-          uploading: false,
-          uploadingFileName: "",
-          fileName: file.name,
-          lastUploadedAt: new Date().toISOString(),
-          error: null,
-          result: {
-            fileName: file.name,
-            format,
-            totalRemarks,
-            linkedCount,
-            unmatchedNames,
-          },
-        },
-      }));
-
-      const reportLabel = reportCardsState[reportType]?.label || reportType;
-      setToastMessage(
-        `${reportLabel} (${format}) report processed: ${linkedCount} remarks linked to horses.`
-      );
-      setTimeout(() => setToastMessage(""), 5000);
-
-      // Re-fetch races and upload statuses (touches only open races via processWordReport)
-      await checkExistingUploads();
-      await loadRaces();
-    } catch (err) {
-      console.error("Report upload error:", err);
-      setReportCardsState((prev) => ({
-        ...prev,
-        [reportType]: {
-          ...prev[reportType],
-          uploading: false,
-          uploadingFileName: "",
-          error: err.message || "Failed to upload and process report.",
-        },
-      }));
-    }
-  };
 
   // Fetch races from server with seamless fast caching
   const loadRaces = async () => {
@@ -617,23 +349,46 @@ function RatingEngineContent() {
 
   // Condition to enable/disable Generate Rating button
   const isGenerateDisabled =
-    uploadingFileType !== null ||
     generatingRating ||
     !masterDataReady ||
     !currentHorses ||
     currentHorses.length === 0;
 
-  // Handler for Generate Rating button: calls Python ML backend for the race(s)
+  // Handler for Generate Rating button: warns if an earlier race day is unconfirmed, then calls /api/rating-engine/re-rate
   const handleGenerateRating = async () => {
     if (isGenerateDisabled || !canGenerate) return;
 
+    const sortedOpenDates = [...(filterOptions.dates || [])].sort();
+    const selectedRaceObj =
+      selectedRaceId && selectedRaceId !== "ALL"
+        ? races.find((r) => r.id === selectedRaceId)
+        : null;
+    const referenceDate =
+      dateFilter && dateFilter !== "ALL"
+        ? dateFilter
+        : selectedRaceObj?.raceDate || sortedOpenDates[sortedOpenDates.length - 1] || null;
+    const earlierOpenDates = referenceDate
+      ? sortedOpenDates.filter((d) => d < referenceDate)
+      : [];
+
+    if (earlierOpenDates.length > 0) {
+      const proceed = window.confirm(
+        `Warning: Earlier race day(s) (${earlierOpenDates.join(", ")}) are not yet fully confirmed. Generate ratings anyway?`
+      );
+      if (!proceed) return;
+    }
+
     try {
       setGeneratingRating(true);
+      setGenerateWarning(null);
 
       const res = await fetch("/api/rating-engine/re-rate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ raceId: selectedRaceId || "ALL" }),
+        body: JSON.stringify({
+          raceId: selectedRaceId || "ALL",
+          raceDate: dateFilter || "ALL",
+        }),
       });
 
       const data = await res.json();
@@ -641,6 +396,9 @@ function RatingEngineContent() {
         throw new Error(data.error || "Failed to generate ratings");
       }
 
+      if (data.warning) {
+        setGenerateWarning(data.warning);
+      }
       await loadRaces();
     } catch (err) {
       console.error("Generate rating error:", err);
@@ -649,38 +407,6 @@ function RatingEngineContent() {
       setGeneratingRating(false);
     }
   };
-
-  // Race files state: Master Data (managed on server) + Current Race Data (uploadable)
-  const raceFiles = useMemo(() => {
-    const isCurrentRaceDone = uploadedFilesState.RACE?.uploaded || (races && races.length > 0);
-
-    return [
-      {
-        name: "Master Data (BSM)",
-        fileType: "MASTER",
-        status: masterDataReady ? "Active / Ready" : "Checking Server...",
-        detail: masterDataReady
-          ? `Server / SFTP (${masterEntries.toLocaleString()} historical runs loaded)`
-          : "Historical dataset on server (BSM.xlsx)",
-        icon: Database,
-        accept: "",
-        hint: "Baseline training data (local server / SFTP)",
-        isPrimary: true,
-        canUpload: false,
-      },
-      {
-        name: "Current Race Data (BWM)",
-        fileType: "RACE",
-        status: isCurrentRaceDone ? "Uploaded" : "Not uploaded",
-        detail: uploadedFilesState.RACE?.fileName || (currentRace ? `${currentRace.venue} · ${currentRace.raceDate}` : "Upload race day results (.xlsx)"),
-        icon: Flag,
-        accept: ".xlsx,.xls",
-        hint: "Current race entries & placings",
-        isPrimary: true,
-        canUpload: true,
-      },
-    ];
-  }, [currentRace, races, uploadedFilesState, masterDataReady, masterEntries]);
 
   // Handle override save with immediate database persistence and audit logging
   const handleSaveOverride = async (overrideData) => {
@@ -781,9 +507,18 @@ function RatingEngineContent() {
         throw new Error(data.error || `Failed to submit Race ${raceObj.raceNo}`);
       }
 
+      const repWarnText =
+        Array.isArray(data.reportAppendWarnings) && data.reportAppendWarnings.length > 0
+          ? ` Warning: ${data.reportAppendWarnings.join(" ")}`
+          : "";
       setToastMessage(
-        `Race ${raceObj.raceNo} confirmed successfully! Submitted to MIS & removed from Open races.`
+        data.dayReportsFinalized
+          ? `Race ${raceObj.raceNo} confirmed & all races of day completed — Master reports updated.${repWarnText}`
+          : `Race ${raceObj.raceNo} confirmed & appended to Master BSM.`
       );
+      if (repWarnText) {
+        setGenerateWarning(data.reportAppendWarnings.join(" · "));
+      }
       setTimeout(() => setToastMessage(""), 6000);
 
       setWorkingDecisions({});
@@ -981,10 +716,8 @@ function RatingEngineContent() {
               title={
                 !masterDataReady
                   ? "Master data (BSM.xlsx) not loaded on backend"
-                  : uploadingFileType !== null
-                  ? "File upload in progress..."
                   : !currentRace
-                  ? "Please upload a Current Race file first"
+                  ? "No current race available"
                   : "Run Python ML model on current race with report evidence"
               }
             >
@@ -1010,25 +743,21 @@ function RatingEngineContent() {
         </div>
       </div>
 
-      {/* 1. Files for this race day Card (ADMIN only — hidden for HANDICAPPER and MANAGER) */}
-      {canUpload && (
-        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-[#EEF2F6]">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Files for this race day
-              </h2>
-            </div>
+      {generateWarning && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-3.5 flex items-center justify-between gap-4 shadow-xs">
+          <div className="flex items-center gap-3 text-xs text-amber-900">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              <strong>Warning:</strong> {generateWarning}
+            </span>
           </div>
-
-          <div className="mt-5">
-            <SharedUploadCards
-              isHandicapperOrAdmin={canUpload}
-              onUploadSuccess={() => {
-                loadRaces();
-              }}
-            />
-          </div>
+          <button
+            type="button"
+            onClick={() => setGenerateWarning(null)}
+            className="text-xs font-semibold text-amber-800 hover:text-amber-950"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -1375,16 +1104,12 @@ function RatingEngineContent() {
                   <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
                     <p className="text-sm font-semibold text-slate-700">
                       {races.length === 0
-                        ? canUpload
-                          ? "No current races. Upload a race file."
-                          : "No current races available."
+                        ? "No current races available."
                         : "No horse data found for this race."}
                     </p>
                     <p className="text-xs text-slate-400 mt-1">
                       {races.length === 0
-                        ? canUpload
-                          ? "Upload a Current Race Excel file above to begin auto-rating."
-                          : "Waiting for an Admin to upload a Current Race file."
+                        ? "Current race files are ingested automatically when available."
                         : "Please select another race from the filters above."}
                     </p>
                   </td>
@@ -1785,7 +1510,7 @@ function RatingEngineContent() {
                                   : s === "starter"
                                   ? "Starter"
                                   : s === "incident"
-                                  ? "Incident"
+                                  ? "Incidence"
                                   : s === "stewards"
                                   ? "Stipe"
                                   : s

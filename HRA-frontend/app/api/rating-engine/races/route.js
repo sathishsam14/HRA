@@ -11,6 +11,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { getCachedData } from "@/lib/serverCache.js";
 import { getPythonApiUrl } from "@/lib/pythonApi";
+import { syncPendingBackendToDb } from "@/lib/storageSync";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
@@ -22,6 +23,9 @@ export async function GET(request) {
   try {
     const session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_RATING_ENGINE, session);
+
+    // Automatically import any pending ingested files from Python backend into PostgreSQL before reading
+    await syncPendingBackendToDb(session?.id ?? null);
 
     const { searchParams } = new URL(request.url);
     const cacheKey = searchParams.toString() || "default";
