@@ -69,7 +69,7 @@ from ingestion import (
     run_folder_ingestion,
     sync_master_from_storage,
 )
-from storage import FOLDER_MASTER, get_storage
+from storage import FOLDER_INCOMING_RACE, FOLDER_MASTER, get_storage
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -149,6 +149,8 @@ _history_bsm_cache = None
 _history_cache_lock = threading.Lock()
 _accuracy_cache: Dict[Tuple[int, str], Dict[str, Any]] = {}
 _accuracy_lock = threading.Lock()
+_master_sync_throttle_lock = threading.Lock()
+_last_master_sync_check_mono = 0.0
 
 
 def _bump_data_version() -> int:
@@ -510,12 +512,41 @@ def load_confirmed_races_as_df() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def _on_storage_master_updated() -> None:
-    global _cached_raw_bsm_rows, _history_bsm_cache
+def _clear_all_master_memory_caches() -> None:
+    global _cached_bsm, _cached_model, _cached_ev, _cached_raw_bsm_rows, _training_info, _history_bsm_cache, _accuracy_cache
     with _history_cache_lock:
         _history_bsm_cache = None
+    with _accuracy_lock:
+        _accuracy_cache.clear()
+    _cached_bsm = None
+    _cached_model = None
+    _cached_ev = None
     _cached_raw_bsm_rows = None
+    _training_info = {}
+
+
+def _on_storage_master_updated() -> None:
+    _clear_all_master_memory_caches()
     _bump_data_version()
+
+
+def _sync_master_and_invalidate_if_changed(min_interval_seconds: float = 5.0) -> None:
+    """Checks remote master/ on a short throttle and purges in-memory caches if missing or replaced."""
+    global _last_master_sync_check_mono
+    now = time.monotonic()
+    with _master_sync_throttle_lock:
+        if min_interval_seconds > 0 and (now - _last_master_sync_check_mono) < min_interval_seconds:
+            return
+        _last_master_sync_check_mono = now
+
+    try:
+        synced = sync_master_from_storage()
+        if synced.get("bsm_synced"):
+            _on_storage_master_updated()
+        elif synced.get("reports_synced"):
+            _on_storage_reports_updated()
+    except Exception as exc:
+        print(f"⚠️ [STORAGE] Master sync check failed: {exc}")
 
 
 def _on_storage_reports_updated() -> None:
@@ -566,9 +597,14 @@ def get_base_data_and_model(force_reload: bool = False):
         bsm_path = _default_bsm_path()
         if needs_reload:
             try:
-                sync_master_from_storage()
+                sync_res = sync_master_from_storage()
+                if sync_res.get("bsm_synced"):
+                    _cached_raw_bsm_rows = None
             except Exception as sync_err:
                 print(f"⚠️ [STORAGE] Storage master sync skipped/failed ({sync_err}); using local files if present.")
+        if not os.path.exists(bsm_path):
+            _clear_all_master_memory_caches()
+            return None, None
         if needs_reload and os.path.exists(bsm_path):
             print(f"📂 [BACKEND] Loading baseline historical BSM dataset from {bsm_path}...")
             validate_bsm_file(bsm_path)
@@ -1100,6 +1136,11 @@ def finalize_day_reports(payload: FinalizeDayReportsPayload):
     (or appends date + 'No report uploaded on this date' if absent). Marks model needing rebuild.
     """
     try:
+        # Ensure any newly uploaded incoming/reports/* files are staged before finalizing
+        try:
+            _run_storage_fetch(trigger_rebuild=False)
+        except Exception as fetch_exc:
+            print(f"⚠️ [REPORTS] Pre-finalize storage fetch warning: {fetch_exc}")
         return finalize_day_reports_in_master(
             payload.race_date,
             on_reports_updated=_on_storage_reports_updated,
@@ -1145,11 +1186,13 @@ def sync_confirmed_race(payload: Dict[str, Any]):
 def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
     """Reads all 22 columns of DEFAULT_BSM_PATH by position onto STANDARD_BSM_COLUMNS and caches MIS rows in memory."""
     global _cached_raw_bsm_rows
-    if _cached_raw_bsm_rows is not None:
-        return _cached_raw_bsm_rows
+    _sync_master_and_invalidate_if_changed()
     bsm_path = _default_bsm_path()
     if not os.path.exists(bsm_path):
+        _clear_all_master_memory_caches()
         return []
+    if _cached_raw_bsm_rows is not None:
+        return _cached_raw_bsm_rows
 
     df = read_bsm_standard_df(bsm_path)
     if df.empty:
@@ -1236,6 +1279,7 @@ def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
             "starterReport": "—",
             "veterinaryReport": "—",
             "incidentReport": "—",
+            "stipeReport": "—",
             "status": "RATED",
             "override": "No",
             "finalChange": ("+" + str(chg_val) if chg_val > 0 else str(chg_val)) if chg_val is not None else "—",
@@ -1253,8 +1297,11 @@ def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
 def get_master_records():
     """Returns all BSM.xlsx master records mapped to the MIS columns."""
     rows = _build_raw_bsm_mis_rows()
+    with _version_lock:
+        dv = _data_version
     return {
         "success": True,
+        "data_version": dv,
         "totalCount": len(rows),
         "rows": rows,
     }
@@ -1280,9 +1327,23 @@ def storage_status():
 
 
 @app.post("/api/storage/fetch-now")
-def storage_fetch_now():
-    """Runs one immediate storage ingestion scan across incoming/* and master/."""
+def storage_fetch_now(check_current_race: bool = False):
+    """Runs immediate storage ingestion scan (or fast incoming/current_race check when requested)."""
     try:
+        if check_current_race and not get_pending_db_sync() and os.path.exists(_default_bsm_path()):
+            st = get_storage()
+            incoming_races = st.list(FOLDER_INCOMING_RACE)
+            if not incoming_races:
+                return {
+                    "success": True,
+                    "saved": 0,
+                    "skipped": 0,
+                    "errors": 0,
+                    "current_race_files": 0,
+                    "master_changed": False,
+                    "reports_changed": False,
+                    "fast_check": True,
+                }
         result = _run_storage_fetch()
         status = get_storage_status_snapshot()
         return {

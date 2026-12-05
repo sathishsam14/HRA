@@ -26,6 +26,7 @@ export async function fetchReportEvidenceMap(horseNames, pythonApiUrl, raceDates
       headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ horses: uniqueHorses, race_dates: uniqueDates }),
       cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
       return { ok: false, byHorse, dateReports: {} };
@@ -98,6 +99,8 @@ export function formatReportRemarksForEntry(events, raceDateStr) {
 
   const starterRemark = starterItems.length > 0 ? starterItems.join(" | ") : null;
   const veterinaryRemark = vetItems.length > 0 ? vetItems.join(" | ") : null;
+  const incidentOnlyRemark = incidentItems.length > 0 ? incidentItems.join(" | ") : null;
+  const stipeRemark = stipeItems.length > 0 ? stipeItems.join(" | ") : null;
   const combinedIncident = [
     ...stipeItems.map((t) => `[Stipe] ${t}`),
     ...incidentItems,
@@ -115,6 +118,8 @@ export function formatReportRemarksForEntry(events, raceDateStr) {
     starterRemark,
     veterinaryRemark,
     incidentRemark,
+    incidentOnlyRemark,
+    stipeRemark,
     exception: exceptionParts.length > 0 ? exceptionParts.join(" · ") : "None",
   };
 }
@@ -132,6 +137,7 @@ export async function fetchHorseHistorySummary(entries, pythonApiUrl) {
       headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ entries }),
       cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
       return { ok: false, summaries: {} };

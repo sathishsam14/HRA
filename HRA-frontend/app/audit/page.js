@@ -236,6 +236,7 @@ function AuditContent() {
         "Recommended Rating",
         "Final Rating",
         "Change",
+        "Engine Justification",
         "Override Reason",
       ];
 
@@ -248,6 +249,7 @@ function AuditContent() {
         e.recommendedRating ?? "",
         e.finalRating ?? "",
         e.change ?? e.finalChange ?? "",
+        `"${(e.engineJustification || "").replace(/"/g, '""')}"`,
         `"${(e.reason || "").replace(/"/g, '""')}"`,
       ]);
 
@@ -444,6 +446,9 @@ function AuditContent() {
                   CHANGE
                 </th>
                 <th className="px-4 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
+                  ENGINE JUSTIFICATION
+                </th>
+                <th className="px-4 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
                   OVERRIDE REASON
                 </th>
               </tr>
@@ -451,7 +456,7 @@ function AuditContent() {
             <tbody className="divide-y divide-[#EEF2F6]">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center text-xs text-slate-500">
+                  <td colSpan={10} className="px-4 py-12 text-center text-xs text-slate-500">
                     <div className="flex items-center justify-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
                       <span>Loading audit records...</span>
@@ -460,7 +465,7 @@ function AuditContent() {
                 </tr>
               ) : entries.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center text-xs text-slate-400">
+                  <td colSpan={10} className="px-4 py-12 text-center text-xs text-slate-400">
                     No override records match the selected filters.
                   </td>
                 </tr>
@@ -534,8 +539,13 @@ function AuditContent() {
                         </span>
                       </td>
 
-                      {/* Reason */}
-                      <td className="px-4 py-3 text-xs text-slate-600 max-w-sm truncate" title={item.reason}>
+                      {/* Engine Justification */}
+                      <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={item.engineJustification}>
+                        {item.engineJustification || "—"}
+                      </td>
+
+                      {/* Override Reason */}
+                      <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={item.reason}>
                         {item.reason || "—"}
                       </td>
                     </tr>
@@ -644,6 +654,16 @@ function AuditContent() {
                   status="active"
                 />
               </div>
+
+              {/* Engine Justification Box */}
+              <div className="p-3.5 rounded-lg border border-blue-200 bg-blue-50/50">
+                <span className="text-[11px] font-semibold text-[#12306B] uppercase tracking-wider block">
+                  Rating Engine Justification
+                </span>
+                <p className="text-xs font-medium text-slate-800 mt-1.5 leading-relaxed">
+                  {selectedEntry.engineJustification || "—"}
+                </p>
+              </div>
             </div>
 
             {/* Block 2: Handicapper override with 5 tiles */}
@@ -721,10 +741,10 @@ function AuditContent() {
                   </span>
                 </div>
 
-                {/* Tile 5: Reason (spans full width of the block) */}
+                {/* Tile 5: Handicapper Override Justification (spans full width of the block) */}
                 <div className="sm:col-span-2 p-3.5 rounded-lg border border-[#E2E8F0] bg-slate-50/70">
                   <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wider block">
-                    Reason
+                    Handicapper Override Justification
                   </span>
                   <p className="text-xs font-semibold text-slate-800 mt-1.5 leading-relaxed">
                     {selectedEntry.reason || "—"}

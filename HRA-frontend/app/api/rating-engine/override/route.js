@@ -80,6 +80,12 @@ export async function POST(request) {
     );
 
     const patternDetails = "Python ML Backend (BTC Hybrid Model)";
+    const engineReasonsArr = Array.isArray(entry.rating?.reasons)
+      ? entry.rating.reasons.filter(Boolean)
+      : entry.rating?.reasons
+      ? [String(entry.rating.reasons)]
+      : [];
+    const engineJustification = engineReasonsArr.join(" · ");
 
     // Persist Decision and create AuditLog in a transaction
     await db.$transaction(async (tx) => {
@@ -122,6 +128,8 @@ export async function POST(request) {
             recommendedRating: recRating,
             recommendedChange: recChange,
             status: entry.rating?.status || "RATED",
+            reasons: engineReasonsArr,
+            engineJustification,
             patternDetails,
           },
           after: {

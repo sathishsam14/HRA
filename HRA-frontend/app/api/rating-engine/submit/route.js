@@ -13,6 +13,7 @@ import { applyOverride } from "@/lib/rate.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
+import { resetStorageFetchCooldown } from "@/lib/storageSync";
 
 export async function POST(request) {
   try {
@@ -181,6 +182,13 @@ export async function POST(request) {
           });
 
           if (!recentLog || recentLog.after?.finalRating !== finalRating) {
+            const engineReasonsArr = Array.isArray(entry.rating?.reasons)
+              ? entry.rating.reasons.filter(Boolean)
+              : entry.rating?.reasons
+              ? [String(entry.rating.reasons)]
+              : [];
+            const engineJustification = engineReasonsArr.join(" · ");
+
             await tx.auditLog.create({
               data: {
                 action: "OVERRIDE",
@@ -197,6 +205,8 @@ export async function POST(request) {
                   recommendedRating: entry.rating?.recommendedRating,
                   recommendedChange: entry.rating?.recommendedChange,
                   status: entry.rating?.status,
+                  reasons: engineReasonsArr,
+                  engineJustification,
                   patternDetails,
                 },
                 after: {
@@ -340,6 +350,10 @@ export async function POST(request) {
 
     // Invalidate server cache so MIS and Rating Engine immediately see reviewed race
     invalidateServerCache();
+    const remainingOpenAll = await db.race.count({ where: { status: "OPEN" } });
+    if (remainingOpenAll === 0) {
+      resetStorageFetchCooldown();
+    }
 
     return NextResponse.json({
       ok: true,

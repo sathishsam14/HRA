@@ -74,6 +74,40 @@ export async function GET(request) {
       },
     });
 
+    const legacyHorseIds = Array.from(
+      new Set(
+        logs
+          .filter((l) => l.entity === "Horse" && !l.before?.engineJustification && !(Array.isArray(l.before?.reasons) && l.before.reasons.length > 0))
+          .map((l) => l.entityId)
+          .filter(Boolean)
+      )
+    );
+    const engineJustificationMap = new Map();
+    if (legacyHorseIds.length > 0) {
+      const entriesWithRatings = await db.raceEntry.findMany({
+        where: { horse: { horseId: { in: legacyHorseIds } } },
+        select: {
+          horse: { select: { horseId: true } },
+          race: { select: { raceDate: true, raceNo: true } },
+          rating: { select: { reasons: true } },
+        },
+      });
+      for (const re of entriesWithRatings) {
+        const rawReasons = re.rating?.reasons;
+        const txt = Array.isArray(rawReasons)
+          ? rawReasons.filter(Boolean).join(" · ")
+          : rawReasons
+          ? String(rawReasons)
+          : "";
+        if (!txt) continue;
+        const hId = re.horse?.horseId;
+        const rDate = re.race?.raceDate ? re.race.raceDate.toISOString().slice(0, 10) : "";
+        const rNo = re.race?.raceNo ?? "";
+        if (hId && rDate) engineJustificationMap.set(`${hId}|${rDate}|${rNo}`, txt);
+        if (hId && !engineJustificationMap.has(hId)) engineJustificationMap.set(hId, txt);
+      }
+    }
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "BTC HRA Audit System";
     workbook.created = new Date();
@@ -86,7 +120,8 @@ export async function GET(request) {
       { header: "Recommended Change", key: "recChange", width: 20 },
       { header: "Final Change", key: "finalChange", width: 16 },
       { header: "Overridden", key: "overridden", width: 14 },
-      { header: "Reason", key: "reason", width: 36 },
+      { header: "Engine Justification", key: "engineJustification", width: 48 },
+      { header: "Override Reason", key: "reason", width: 36 },
     ];
 
     const headerRow = sheet.getRow(1);
@@ -106,6 +141,20 @@ export async function GET(request) {
       const recChange = isDecision && before.recommendedChange !== undefined ? before.recommendedChange : null;
       const finalChange = isDecision && after.finalChange !== undefined ? after.finalChange : null;
       const isOverridden = isDecision ? Boolean(after.overridden || log.action === "OVERRIDE") : false;
+      const rDateRaw = after.raceDate || before.raceDate;
+      const rDateIso = rDateRaw ? String(rDateRaw).slice(0, 10) : "";
+      const rNo = after.raceNo ?? before.raceNo ?? "";
+      const storedReasons = Array.isArray(before.reasons)
+        ? before.reasons.filter(Boolean).join(" · ")
+        : before.reasons
+        ? String(before.reasons)
+        : "";
+      const engineJustification =
+        before.engineJustification ||
+        storedReasons ||
+        engineJustificationMap.get(`${log.entityId}|${rDateIso}|${rNo}`) ||
+        engineJustificationMap.get(log.entityId) ||
+        "—";
 
       sheet.addRow({
         timestampIst: formatIST(log.at),
@@ -113,6 +162,7 @@ export async function GET(request) {
         recChange: recChange !== null ? (recChange > 0 ? `+${recChange}` : String(recChange)) : "—",
         finalChange: finalChange !== null ? (finalChange > 0 ? `+${finalChange}` : String(finalChange)) : "—",
         overridden: isOverridden ? "Yes" : "No",
+        engineJustification,
         reason: after.overrideReason || log.reason || "—",
       });
     }

@@ -148,6 +148,7 @@ export async function acknowledgeBackendSync(pythonUrl, acks) {
       method: "POST",
       headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ acks }),
+      signal: AbortSignal.timeout(8000),
     });
   } catch {}
 }
@@ -168,17 +169,24 @@ export async function syncPendingBackendToDb(userId = null, options = {}) {
     try {
       const now = Date.now();
       const forceFetch = Boolean(options?.forceFetch);
+      const checkCurrentRaceOnly = Boolean(options?.checkCurrentRaceOnly);
       const shouldRunFetch = forceFetch || lastFetchNowAt === 0 || now - lastFetchNowAt >= FETCH_COOLDOWN_MS;
       if (shouldRunFetch) {
         try {
-          const fetchRes = await fetch(`${pythonUrl}/api/storage/fetch-now`, {
+          const fetchUrl = checkCurrentRaceOnly
+            ? `${pythonUrl}/api/storage/fetch-now?check_current_race=1`
+            : `${pythonUrl}/api/storage/fetch-now`;
+          const fetchRes = await fetch(fetchUrl, {
             method: "POST",
             headers: getPythonHeaders(),
             cache: "no-store",
+            signal: AbortSignal.timeout(12000),
           });
           if (fetchRes.ok) {
-            lastFetchNowAt = Date.now();
             const fetchJson = await fetchRes.json().catch(() => ({}));
+            if (!fetchJson?.fast_check) {
+              lastFetchNowAt = Date.now();
+            }
             if (fetchJson?.saved > 0 || fetchJson?.master_changed || fetchJson?.reports_changed) {
               fetchChanged = true;
             }
@@ -191,6 +199,7 @@ export async function syncPendingBackendToDb(userId = null, options = {}) {
       const pendingRes = await fetch(`${pythonUrl}/api/storage/pending-sync`, {
         headers: getPythonHeaders(),
         cache: "no-store",
+        signal: AbortSignal.timeout(8000),
       });
       if (!pendingRes.ok) {
         return { synced: 0, hasNewStorageData: fetchChanged, error: `HTTP ${pendingRes.status}` };

@@ -28,6 +28,7 @@ export async function GET(request) {
     const openCountBeforeSync = await db.race.count({ where: { status: "OPEN" } });
     const syncResult = await syncPendingBackendToDb(session?.id ?? null, {
       forceFetch: openCountBeforeSync === 0,
+      checkCurrentRaceOnly: openCountBeforeSync === 0,
     });
 
     // Ensure all OPEN races are calculated automatically (using master + current reports) before rendering
@@ -206,12 +207,15 @@ export async function GET(request) {
       const [evidenceRes, historyRes, modelInfoResult] = await Promise.all([
         fetchReportEvidenceMap(horseNamesForPython, pythonApiUrl, Array.from(raceDatesForPython)),
         fetchHorseHistorySummary(historyRequestEntries, pythonApiUrl),
-        fetch(`${pythonApiUrl}/api/model-info`, {
-          headers: getPythonHeaders(),
-          cache: "no-store",
-        })
-          .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false }))
-          .catch(() => ({ ok: false })),
+        races.length > 0
+          ? fetch(`${pythonApiUrl}/api/model-info`, {
+              headers: getPythonHeaders(),
+              cache: "no-store",
+              signal: AbortSignal.timeout(8000),
+            })
+              .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false }))
+              .catch(() => ({ ok: false }))
+          : Promise.resolve({ ok: false }),
       ]);
 
       if (modelInfoResult?.ok && modelInfoResult.data) {

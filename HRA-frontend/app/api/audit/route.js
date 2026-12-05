@@ -165,7 +165,46 @@ export async function GET(request) {
       horseNameMap = new Map(horses.map((h) => [h.horseId, h.name]));
     }
 
-    // 3. Format rows: recommended change, final change, whether overridden, reason, user, date & time in IST
+    // Backfill engine justifications for any legacy OVERRIDE rows missing before.engineJustification
+    const legacyHorseIds = Array.from(
+      new Set(
+        logs
+          .filter((l) => l.entity === "Horse" && !l.before?.engineJustification && !(Array.isArray(l.before?.reasons) && l.before.reasons.length > 0))
+          .map((l) => l.entityId)
+          .filter(Boolean)
+      )
+    );
+    const engineJustificationMap = new Map();
+    if (legacyHorseIds.length > 0) {
+      const entriesWithRatings = await db.raceEntry.findMany({
+        where: { horse: { horseId: { in: legacyHorseIds } } },
+        select: {
+          horse: { select: { horseId: true } },
+          race: { select: { raceDate: true, raceNo: true } },
+          rating: { select: { reasons: true } },
+        },
+      });
+      for (const re of entriesWithRatings) {
+        const rawReasons = re.rating?.reasons;
+        const txt = Array.isArray(rawReasons)
+          ? rawReasons.filter(Boolean).join(" · ")
+          : rawReasons
+          ? String(rawReasons)
+          : "";
+        if (!txt) continue;
+        const hId = re.horse?.horseId;
+        const rDate = re.race?.raceDate ? re.race.raceDate.toISOString().slice(0, 10) : "";
+        const rNo = re.race?.raceNo ?? "";
+        if (hId && rDate) {
+          engineJustificationMap.set(`${hId}|${rDate}|${rNo}`, txt);
+        }
+        if (hId && !engineJustificationMap.has(hId)) {
+          engineJustificationMap.set(hId, txt);
+        }
+      }
+    }
+
+    // 3. Format rows: recommended change, final change, whether overridden, engine justification, override reason, user, date & time in IST
     const rows = logs.map((log) => {
       const before = log.before || {};
       const after = log.after || {};
@@ -195,6 +234,18 @@ export async function GET(request) {
         (log.entity === "Horse" ? log.entityId : "—");
       const entityRaceNo = after.raceNo || before.raceNo || 5;
       const entityRaceDate = after.raceDate || before.raceDate || formatDateOnly(log.at);
+      const rDateIso = entityRaceDate ? String(entityRaceDate).slice(0, 10) : "";
+      const storedReasons = Array.isArray(before.reasons)
+        ? before.reasons.filter(Boolean).join(" · ")
+        : before.reasons
+        ? String(before.reasons)
+        : "";
+      const engineJustification =
+        before.engineJustification ||
+        storedReasons ||
+        engineJustificationMap.get(`${log.entityId}|${rDateIso}|${entityRaceNo}`) ||
+        engineJustificationMap.get(log.entityId) ||
+        "—";
       const entityDistance =
         after.distance ||
         before.distance ||
@@ -236,6 +287,7 @@ export async function GET(request) {
         recommendedChange: rawRecChange !== null ? (rawRecChange > 0 ? `+${rawRecChange}` : String(rawRecChange)) : "—",
         finalChange: rawFinalChange !== null ? (rawFinalChange > 0 ? `+${rawFinalChange}` : String(rawFinalChange)) : (changeVal > 0 ? `+${changeVal}` : String(changeVal)),
         overridden: isOverridden,
+        engineJustification,
         reason: reasonText,
         patternDetails: after.patternDetails || before.patternDetails || null,
         trace,
