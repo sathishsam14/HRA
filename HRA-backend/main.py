@@ -1279,6 +1279,7 @@ def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
             "starterReport": "—",
             "veterinaryReport": "—",
             "incidentReport": "—",
+            "stipeReport": "—",
             "status": "RATED",
             "override": "No",
             "finalChange": ("+" + str(chg_val) if chg_val > 0 else str(chg_val)) if chg_val is not None else "—",

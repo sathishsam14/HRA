@@ -99,6 +99,8 @@ export function formatReportRemarksForEntry(events, raceDateStr) {
 
   const starterRemark = starterItems.length > 0 ? starterItems.join(" | ") : null;
   const veterinaryRemark = vetItems.length > 0 ? vetItems.join(" | ") : null;
+  const incidentOnlyRemark = incidentItems.length > 0 ? incidentItems.join(" | ") : null;
+  const stipeRemark = stipeItems.length > 0 ? stipeItems.join(" | ") : null;
   const combinedIncident = [
     ...stipeItems.map((t) => `[Stipe] ${t}`),
     ...incidentItems,
@@ -116,6 +118,8 @@ export function formatReportRemarksForEntry(events, raceDateStr) {
     starterRemark,
     veterinaryRemark,
     incidentRemark,
+    incidentOnlyRemark,
+    stipeRemark,
     exception: exceptionParts.length > 0 ? exceptionParts.join(" · ") : "None",
   };
 }

@@ -105,6 +105,7 @@ export async function GET(request) {
       { header: "Starter Report observations", key: "starterReport", width: 28 },
       { header: "Veterinary Report observations", key: "veterinaryReport", width: 28 },
       { header: "Incidence Report observations", key: "incidentReport", width: 28 },
+      { header: "Stipe Report observations", key: "stipeReport", width: 28 },
       { header: "Rating Status", key: "status", width: 18 },
       { header: "Override - User override, if applicable", key: "override", width: 32 },
       { header: "Final Rating Change - Final approved change", key: "finalChange", width: 32 },
@@ -165,7 +166,8 @@ export async function GET(request) {
         railing: e.railing || "—",
         starterReport: pyRemarks.starterRemark || "—",
         veterinaryReport: pyRemarks.veterinaryRemark || "—",
-        incidentReport: pyRemarks.incidentRemark || "—",
+        incidentReport: pyRemarks.incidentOnlyRemark || "—",
+        stipeReport: pyRemarks.stipeRemark || "—",
         status: decision ? (decision.overridden ? "OVERRIDDEN" : "RATED") : (rating ? rating.status : "REVIEWED"),
         override: decision ? (decision.overridden ? "Yes" : "No") : "No",
         finalChange: finalChange !== null ? (finalChange > 0 ? `+${finalChange}` : String(finalChange)) : "—",
@@ -173,17 +175,26 @@ export async function GET(request) {
       });
     }
 
-    // Also include filtered Master BSM records so Export Excel matches MIS table
+    // Also include non-duplicate filtered Master BSM records so Export Excel matches MIS table
+    const dbExportKeys = new Set(
+      entries.map(
+        (e) =>
+          `${e.race.raceDate.toISOString().slice(0, 10)}|${String(e.race.raceNo ?? "")}|${String(e.horse?.name || "").trim().toUpperCase()}`
+      )
+    );
     try {
       const mRes = await fetch(`${getPythonApiUrl()}/api/master-records`, {
         headers: getPythonHeaders(),
         cache: "no-store",
+        signal: AbortSignal.timeout(12000),
       });
       if (mRes.ok) {
         const mData = await mRes.json();
         if (mData.success && Array.isArray(mData.rows)) {
           const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
           for (const mr of mData.rows) {
+            const key = `${String(mr.raceDate || "").slice(0, 10)}|${String(mr.raceNo ?? "")}|${String(mr.horseName || "").trim().toUpperCase()}`;
+            if (dbExportKeys.has(key)) continue;
             if (venue && venue !== "ALL" && mr.venue !== venue) continue;
             if (raceDate && raceDate !== "ALL" && mr.raceDate !== raceDate) continue;
             if (season && season !== "ALL" && mr.raceSeason !== season) continue;
@@ -220,6 +231,7 @@ export async function GET(request) {
               starterReport: mr.starterReport,
               veterinaryReport: mr.veterinaryReport,
               incidentReport: mr.incidentReport,
+              stipeReport: mr.stipeReport || "—",
               status: mr.status,
               override: mr.override,
               finalChange: mr.finalChange,
