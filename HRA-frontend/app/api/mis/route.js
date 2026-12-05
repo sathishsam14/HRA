@@ -26,9 +26,9 @@ export async function GET(request) {
     const masterRes = await fetch(`${pythonApiUrl}/api/master-records`, {
       headers: getPythonHeaders(),
       cache: "no-store",
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(45000),
     })
-      .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false }))
+      .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false, status: r.status }))
       .catch(() => ({ ok: false }));
 
     const masterVersion = masterRes?.ok
@@ -194,6 +194,7 @@ export async function GET(request) {
 
       return {
         _skipCache: !masterOk || !evidenceRes.ok,
+        backendSyncing: !masterOk,
         filters: {
           venues,
           dates,
@@ -211,6 +212,16 @@ export async function GET(request) {
         },
       };
     });
+
+    if (payload?.backendSyncing && (!payload.rows || payload.rows.length === 0)) {
+      return NextResponse.json(
+        {
+          error: "Master records are syncing from Google Drive / Python backend. Retrying...",
+          backendSyncing: true,
+        },
+        { status: 503 }
+      );
+    }
 
     return NextResponse.json(payload);
   } catch (error) {

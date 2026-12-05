@@ -530,7 +530,10 @@ def _on_storage_master_updated() -> None:
     _bump_data_version()
 
 
-def _sync_master_and_invalidate_if_changed(min_interval_seconds: float = 5.0) -> None:
+def _sync_master_and_invalidate_if_changed(
+    min_interval_seconds: float = 15.0,
+    bsm_only: bool = False,
+) -> None:
     """Checks remote master/ on a short throttle and purges in-memory caches if missing or replaced."""
     global _last_master_sync_check_mono
     now = time.monotonic()
@@ -540,7 +543,7 @@ def _sync_master_and_invalidate_if_changed(min_interval_seconds: float = 5.0) ->
         _last_master_sync_check_mono = now
 
     try:
-        synced = sync_master_from_storage()
+        synced = sync_master_from_storage(bsm_only=bsm_only)
         if synced.get("bsm_synced"):
             _on_storage_master_updated()
         elif synced.get("reports_synced"):
@@ -554,11 +557,14 @@ def _on_storage_reports_updated() -> None:
 
 
 def _run_storage_fetch(trigger_rebuild: bool = True) -> Dict[str, Any]:
+    global _last_master_sync_check_mono
     result = run_folder_ingestion(
         convert_report_fn=convert_report_to_docx,
         on_master_updated=_on_storage_master_updated,
         on_reports_updated=_on_storage_reports_updated,
     )
+    with _master_sync_throttle_lock:
+        _last_master_sync_check_mono = time.monotonic()
     if trigger_rebuild and (result.get("master_changed") or result.get("reports_changed")):
         try:
             get_base_data_and_model()
@@ -1186,7 +1192,7 @@ def sync_confirmed_race(payload: Dict[str, Any]):
 def _build_raw_bsm_mis_rows() -> List[Dict[str, Any]]:
     """Reads all 22 columns of DEFAULT_BSM_PATH by position onto STANDARD_BSM_COLUMNS and caches MIS rows in memory."""
     global _cached_raw_bsm_rows
-    _sync_master_and_invalidate_if_changed()
+    _sync_master_and_invalidate_if_changed(bsm_only=True)
     bsm_path = _default_bsm_path()
     if not os.path.exists(bsm_path):
         _clear_all_master_memory_caches()
