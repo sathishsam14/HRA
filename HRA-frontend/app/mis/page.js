@@ -101,9 +101,11 @@ function MisContent() {
   // Data rows and loading state
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [syncError, setSyncError] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [selectedRowId, setSelectedRowId] = useState(null);
   const [expandedRowIds, setExpandedRowIds] = useState(() => new Set());
+  const retryTimerRef = useRef(null);
 
   const toggleRowExpanded = (id, e) => {
     if (e) e.stopPropagation();
@@ -190,7 +192,12 @@ function MisContent() {
   }, [currentPage]);
 
   // Fetch MIS data with client-side caching (render cache immediately without blocking reload)
-  const fetchMisData = useCallback(async (forceRefresh = false) => {
+  const fetchMisData = useCallback(async (forceRefresh = false, retryAttempt = 0) => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+
     const params = new URLSearchParams({
       page: String(currentPage),
       pageSize: String(rowsPerPage),
@@ -207,7 +214,7 @@ function MisContent() {
 
     // 1. Check client session cache first
     let hasCachedData = false;
-    if (!forceRefresh && typeof window !== "undefined") {
+    if (!forceRefresh && retryAttempt === 0 && typeof window !== "undefined") {
       try {
         const cachedRaw = sessionStorage.getItem(cacheKey);
         if (cachedRaw) {
@@ -239,17 +246,29 @@ function MisContent() {
     if (!hasCachedData || forceRefresh) {
       setLoading(true);
     }
+    setSyncError(null);
 
+    let scheduledRetry = false;
     try {
       const res = await fetch(`/api/mis?${params.toString()}`, { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to fetch MIS records");
+      if (res.status === 503 && retryAttempt < 10) {
+        scheduledRetry = true;
+        retryTimerRef.current = setTimeout(() => {
+          fetchMisData(true, retryAttempt + 1);
+        }, 3000);
+        return;
+      }
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Failed to fetch MIS records");
+      }
 
       const data = await res.json();
 
       // Save to sessionStorage cache (or clear when empty)
       if (typeof window !== "undefined") {
         try {
-          if (Array.isArray(data.rows) && data.rows.length > 0) {
+          if (Array.isArray(data.rows) && data.rows.length > 0 && !data.backendSyncing) {
             sessionStorage.setItem(cacheKey, JSON.stringify({ data, timestamp: Date.now() }));
           } else {
             sessionStorage.removeItem(cacheKey);
@@ -273,15 +292,39 @@ function MisContent() {
           categoriesByType: data.filters.categoriesByType || prev.categoriesByType,
         }));
       }
+
+      // If DB rows loaded first while Python master sync was still warming up, auto-refresh once
+      if (data.backendSyncing && retryAttempt < 8) {
+        retryTimerRef.current = setTimeout(() => {
+          fetchMisData(true, retryAttempt + 1);
+        }, 3000);
+      }
     } catch (err) {
       console.error("Error loading MIS data:", err);
+      if (retryAttempt < 6) {
+        scheduledRetry = true;
+        retryTimerRef.current = setTimeout(() => {
+          fetchMisData(true, retryAttempt + 1);
+        }, 3000);
+        return;
+      }
+      if (!hasCachedData) {
+        setSyncError(err.message || "Failed to load MIS records from backend");
+      }
     } finally {
-      setLoading(false);
+      if (!scheduledRetry) {
+        setLoading(false);
+      }
     }
   }, [appliedFilters, currentPage, rowsPerPage]);
 
   useEffect(() => {
     fetchMisData();
+    return () => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+      }
+    };
   }, [fetchMisData]);
 
   // Handle Search submit
@@ -550,7 +593,7 @@ function MisContent() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
           <div className="text-xs font-medium text-slate-500">
-            Total exceptions (on page)
+            Total Confirmed (on page)
           </div>
           <div className="text-3xl font-bold text-slate-900 mt-2">
             {totalExceptions}
@@ -752,8 +795,21 @@ function MisContent() {
                   <td colSpan={30} className="px-6 py-12 text-center text-xs text-slate-500">
                     <div className="flex items-center justify-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
-                      <span>Loading MIS records from server...</span>
+                      <span>Loading MIS records from storage &amp; server...</span>
                     </div>
+                  </td>
+                </tr>
+              ) : syncError ? (
+                <tr>
+                  <td colSpan={30} className="px-6 py-12 text-center text-slate-500">
+                    <p className="text-sm font-semibold text-red-600">{syncError}</p>
+                    <button
+                      type="button"
+                      onClick={() => fetchMisData(true, 0)}
+                      className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   </td>
                 </tr>
               ) : rows.length === 0 ? (

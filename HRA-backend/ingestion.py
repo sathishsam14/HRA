@@ -325,7 +325,10 @@ def _clear_ingested_entries_for_roles(roles: set[str]) -> None:
         _atomic_write_json(index_path, filtered)
 
 
-def sync_master_from_storage(storage: Optional[StorageBackend] = None) -> Dict[str, Any]:
+def sync_master_from_storage(
+    storage: Optional[StorageBackend] = None,
+    bsm_only: bool = False,
+) -> Dict[str, Any]:
     """
     Synchronizes master/BSM.xlsx and master/<report>.docx from StorageBackend down
     to local working files when missing locally, replaced, or deleted remotely.
@@ -403,62 +406,63 @@ def sync_master_from_storage(storage: Optional[StorageBackend] = None) -> Dict[s
             if synced["bsm_removed"]:
                 roles_to_clear.add("MASTER")
 
-        os.makedirs(master_rep_dir, exist_ok=True)
-        for src, aliases in MASTER_REPORT_ALIASES.items():
-            found_item = None
-            for alias in aliases:
-                if alias.lower() in by_lower:
-                    found_item = by_lower[alias.lower()]
-                    break
-            local_dst = _local_master_report_path(src)
-            if found_item is None:
-                if os.path.isfile(local_dst):
-                    try:
-                        os.remove(local_dst)
-                    except OSError:
-                        pass
-                    synced["reports_synced"].append(src)
-                    synced["reports_removed"].append(src)
-                    roles_to_clear.add(SOURCE_TO_FILETYPE[src])
-                if src in sync_meta:
-                    sync_meta.pop(src, None)
-                    meta_dirty = True
-                continue
+        if not bsm_only:
+            os.makedirs(master_rep_dir, exist_ok=True)
+            for src, aliases in MASTER_REPORT_ALIASES.items():
+                found_item = None
+                for alias in aliases:
+                    if alias.lower() in by_lower:
+                        found_item = by_lower[alias.lower()]
+                        break
+                local_dst = _local_master_report_path(src)
+                if found_item is None:
+                    if os.path.isfile(local_dst):
+                        try:
+                            os.remove(local_dst)
+                        except OSError:
+                            pass
+                        synced["reports_synced"].append(src)
+                        synced["reports_removed"].append(src)
+                        roles_to_clear.add(SOURCE_TO_FILETYPE[src])
+                    if src in sync_meta:
+                        sync_meta.pop(src, None)
+                        meta_dirty = True
+                    continue
 
-            prev_rep = sync_meta.get(src) if isinstance(sync_meta.get(src), dict) else {}
-            need_dl = not os.path.isfile(local_dst)
-            if not need_dl and found_item.size and os.path.getsize(local_dst) != found_item.size:
-                need_dl = True
-            if not need_dl and prev_rep and (
-                prev_rep.get("id") != found_item.id
-                or (found_item.modified_time and prev_rep.get("modified_time") != found_item.modified_time)
-            ):
-                need_dl = True
-            if need_dl:
-                tmp_dl = os.path.join(master_rep_dir, f".dl_{src}_{uuid.uuid4().hex}.docx")
-                try:
-                    st.download(found_item, tmp_dl)
-                    validate_report_content(tmp_dl)
-                    os.replace(tmp_dl, local_dst)
+                prev_rep = sync_meta.get(src) if isinstance(sync_meta.get(src), dict) else {}
+                need_dl = not os.path.isfile(local_dst)
+                if not need_dl and found_item.size and os.path.getsize(local_dst) != found_item.size:
+                    need_dl = True
+                if not need_dl and prev_rep and (
+                    prev_rep.get("id") != found_item.id
+                    or (found_item.modified_time and prev_rep.get("modified_time") != found_item.modified_time)
+                ):
+                    need_dl = True
+                if need_dl:
+                    tmp_dl = os.path.join(master_rep_dir, f".dl_{src}_{uuid.uuid4().hex}.docx")
+                    try:
+                        st.download(found_item, tmp_dl)
+                        validate_report_content(tmp_dl)
+                        os.replace(tmp_dl, local_dst)
+                        sync_meta[src] = {
+                            "id": found_item.id,
+                            "size": found_item.size,
+                            "modified_time": found_item.modified_time,
+                        }
+                        meta_dirty = True
+                        roles_to_clear.add(SOURCE_TO_FILETYPE[src])
+                        synced["reports_synced"].append(src)
+                    except Exception as e:
+                        if os.path.exists(tmp_dl):
+                            os.remove(tmp_dl)
+                        print(f"⚠️ [STORAGE] Failed to sync master report for {src}: {e}")
+                elif not prev_rep and os.path.isfile(local_dst):
                     sync_meta[src] = {
                         "id": found_item.id,
                         "size": found_item.size,
                         "modified_time": found_item.modified_time,
                     }
                     meta_dirty = True
-                    roles_to_clear.add(SOURCE_TO_FILETYPE[src])
-                    synced["reports_synced"].append(src)
-                except Exception as e:
-                    if os.path.exists(tmp_dl):
-                        os.remove(tmp_dl)
-                    print(f"⚠️ [STORAGE] Failed to sync master report for {src}: {e}")
-            elif not prev_rep and os.path.isfile(local_dst):
-                sync_meta[src] = {
-                    "id": found_item.id,
-                    "size": found_item.size,
-                    "modified_time": found_item.modified_time,
-                }
-                meta_dirty = True
 
         if meta_dirty:
             os.makedirs(master_dir, exist_ok=True)
