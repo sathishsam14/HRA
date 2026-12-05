@@ -8,28 +8,31 @@ import { getPythonHeaders } from "../pythonApi.js";
  * Calls Python POST /api/report-evidence for a list of horse names.
  * Returns { ok, byHorse: Map<UPPER_NAME, Array<{ report_date, source, flag, remark }>> }.
  */
-export async function fetchReportEvidenceMap(horseNames, pythonApiUrl) {
+export async function fetchReportEvidenceMap(horseNames, pythonApiUrl, raceDates = []) {
   const uniqueHorses = Array.from(
     new Set((horseNames || []).map((h) => String(h || "").trim()).filter(Boolean))
   );
+  const uniqueDates = Array.from(
+    new Set((raceDates || []).map((d) => String(d || "").trim().slice(0, 10)).filter(Boolean))
+  );
   const byHorse = new Map();
-  if (uniqueHorses.length === 0) {
-    return { ok: true, byHorse };
+  if (uniqueHorses.length === 0 && uniqueDates.length === 0) {
+    return { ok: true, byHorse, dateReports: {} };
   }
 
   try {
     const res = await fetch(`${pythonApiUrl}/api/report-evidence`, {
       method: "POST",
       headers: getPythonHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ horses: uniqueHorses }),
+      body: JSON.stringify({ horses: uniqueHorses, race_dates: uniqueDates }),
       cache: "no-store",
     });
     if (!res.ok) {
-      return { ok: false, byHorse };
+      return { ok: false, byHorse, dateReports: {} };
     }
     const data = await res.json();
     if (!data?.success || !Array.isArray(data.evidence)) {
-      return { ok: false, byHorse };
+      return { ok: false, byHorse, dateReports: {} };
     }
     for (const ev of data.evidence) {
       const key = String(ev.horse || "").trim().toUpperCase();
@@ -37,9 +40,9 @@ export async function fetchReportEvidenceMap(horseNames, pythonApiUrl) {
       if (!byHorse.has(key)) byHorse.set(key, []);
       byHorse.get(key).push(ev);
     }
-    return { ok: true, byHorse };
+    return { ok: true, byHorse, dateReports: data.date_reports || {} };
   } catch {
-    return { ok: false, byHorse };
+    return { ok: false, byHorse, dateReports: {} };
   }
 }
 

@@ -40,6 +40,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import docx
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from lxml import etree
 import pandas as pd
@@ -883,20 +884,22 @@ def run_folder_ingestion(
 
                             # EPHEMERAL DISK RULE: Stage day report locally, KEEP file in incoming/reports/*
                             # until merged into master/ during Stage 3!
-                            stage_key = new_dates[0]
-                            stage_day_dir = os.path.join(staged_rep_dir, stage_key)
-                            os.makedirs(stage_day_dir, exist_ok=True)
-                            stage_dst = os.path.join(stage_day_dir, f"{src}.docx")
-                            tmp_s = f"{stage_dst}.tmp.{uuid.uuid4().hex}"
-                            shutil.copy2(conv_docx, tmp_s)
-                            os.replace(tmp_s, stage_dst)
+                            stage_paths: List[str] = []
+                            for stage_key in new_dates:
+                                stage_day_dir = os.path.join(staged_rep_dir, stage_key)
+                                os.makedirs(stage_day_dir, exist_ok=True)
+                                stage_dst = os.path.join(stage_day_dir, f"{src}.docx")
+                                tmp_s = f"{stage_dst}.tmp.{uuid.uuid4().hex}"
+                                shutil.copy2(conv_docx, tmp_s)
+                                os.replace(tmp_s, stage_dst)
+                                stage_paths.append(stage_dst)
 
                             ingested_index[sha] = {
                                 "name": item.name,
                                 "role": ft_label,
                                 "status": "staged",
                                 "dates": new_dates,
-                                "staged_path": stage_dst,
+                                "staged_path": stage_paths[0],
                                 "storage_item": asdict(item),
                                 "size": size,
                                 "at": datetime.now().isoformat(),
@@ -1050,7 +1053,49 @@ def run_folder_ingestion(
 # Stage 3: Master Report Append (on full day confirmation) + No-Report Line
 # ---------------------------------------------------------------------------
 
-NO_REPORT_LINE_TEXT = "No report uploaded on this date"
+NO_REPORT_LINE_TEXT = "No report available for this date"
+NO_REPORT_LINES: Dict[str, str] = {
+    "starter": "No starter report available for this date",
+    "vet": "No veterinary report available for this date",
+    "incident": "No incidence report available for this date",
+    "stewards": "No stipe report available for this date",
+}
+
+
+def get_date_report_availability(race_dates: List[str]) -> Dict[str, Dict[str, Dict[str, str]]]:
+    """
+    For each ISO race date, checks whether each of the 4 report types exists in
+    master_reports/<canon>.docx, staged_reports/<date>/<src>.docx, or is missing.
+    Never writes or retrains; read-only check.
+    """
+    clean_dates = sorted({str(d).strip()[:10] for d in (race_dates or []) if str(d).strip()})
+    if not clean_dates:
+        return {}
+
+    master_dates_by_src: Dict[str, set] = {}
+    for src in ("starter", "vet", "incident", "stewards"):
+        mp = _local_master_report_path(src)
+        if os.path.isfile(mp):
+            try:
+                master_dates_by_src[src] = set(extract_report_structure(mp)[0])
+            except Exception:
+                master_dates_by_src[src] = set()
+        else:
+            master_dates_by_src[src] = set()
+
+    staged_rep_dir = _staged_reports_dir()
+    availability: Dict[str, Dict[str, Dict[str, str]]] = {}
+    for iso_d in clean_dates:
+        per_src: Dict[str, Dict[str, str]] = {}
+        for src in ("starter", "vet", "incident", "stewards"):
+            if iso_d in master_dates_by_src[src]:
+                per_src[src] = {"source": "master", "message": "Master"}
+            elif os.path.isfile(os.path.join(staged_rep_dir, iso_d, f"{src}.docx")):
+                per_src[src] = {"source": "current", "message": "Current"}
+            else:
+                per_src[src] = {"source": "missing", "message": NO_REPORT_LINES.get(src, NO_REPORT_LINE_TEXT)}
+        availability[iso_d] = per_src
+    return availability
 
 
 def _day_ordinal(day_num: int) -> str:
@@ -1074,6 +1119,54 @@ def _docx_elements_sha256(els: List[Any]) -> str:
         h.update(f"{idx}:".encode("utf-8"))
         h.update(etree.tostring(el))
     return h.hexdigest()
+
+
+_MEETING_HEADING_RE = re.compile(
+    r"\b(?:BANGALORE\b.*\bMEETING|WINTER\s+MEETING|SUMMER\s+MEETING)\b", re.I
+)
+_REPORT_TITLE_HEADING_RE = re.compile(
+    r"^(?:STARTER'?S?\s*REMARKS?|VETERINARY\s+(?:EXAMINATION\s+)?REPORT|RACING\s+INCIDENTS?|STIPENDI?A?RY\s+STEWARDS?\s*REPORT|STIPE\s+REPORT)\s*$",
+    re.I,
+)
+_RACE_HEADING_BOLD_RE = re.compile(r"^\s*\d+\s*(?:st|nd|rd|th)?\s*Race\s*:", re.I)
+
+
+def _is_report_heading_text(text: str) -> bool:
+    txt = str(text or "").strip()
+    if not txt:
+        return False
+    if _MEETING_HEADING_RE.search(txt):
+        return True
+    if re.search(r"\bday\b", txt, re.I) and DAY_RE.search(txt):
+        return True
+    if _REPORT_TITLE_HEADING_RE.match(txt):
+        return True
+    if RACE_RE.match(txt) or _RACE_HEADING_BOLD_RE.match(txt):
+        return True
+    return False
+
+
+def _bold_heading_paragraph_el(el: Any) -> Any:
+    """Marks all runs bold on appended meeting/day/title/race heading paragraphs."""
+    if el.tag.split("}")[1] != "p":
+        return el
+    txt = "".join(t for t in el.xpath(".//w:t/text()"))
+    if not _is_report_heading_text(txt):
+        return el
+    for r in el.findall(f".//{qn('w:r')}"):
+        rpr = r.find(qn("w:rPr"))
+        if rpr is None:
+            rpr = OxmlElement("w:rPr")
+            r.insert(0, rpr)
+        for tag in ("w:b", "w:bCs"):
+            b_el = rpr.find(qn(tag))
+            if b_el is None:
+                rpr.append(OxmlElement(tag))
+            else:
+                val_attr = qn("w:val")
+                if val_attr in b_el.attrib:
+                    del b_el.attrib[val_attr]
+    return el
 
 
 def _append_element_before_sectpr(doc: docx.document.Document, el: Any) -> None:
@@ -1247,15 +1340,17 @@ def finalize_day_reports_in_master(
                         if not staged_els:
                             raise ValueError(f"Staged {ft_label} report for {iso_date} contains no paragraphs or tables.")
                         for el in staged_els:
-                            _append_element_before_sectpr(master_doc, copy.deepcopy(el))
+                            cloned = _bold_heading_paragraph_el(copy.deepcopy(el))
+                            _append_element_before_sectpr(master_doc, cloned)
                         action_taken = "appended_report"
                     else:
                         day_heading = (
                             f"Race Day, {target_date.strftime('%A')}, "
                             f"{_day_ordinal(target_date.day)} {target_date.strftime('%B')}, {target_date.year}"
                         )
-                        master_doc.add_paragraph(day_heading)
-                        master_doc.add_paragraph(NO_REPORT_LINE_TEXT)
+                        p_day = master_doc.add_paragraph()
+                        p_day.add_run(day_heading).bold = True
+                        master_doc.add_paragraph(NO_REPORT_LINES.get(src, NO_REPORT_LINE_TEXT))
                         action_taken = "appended_no_report_line"
 
                     tmp_master = os.path.join(master_rep_dir, f".{src}_{uuid.uuid4().hex}.docx")

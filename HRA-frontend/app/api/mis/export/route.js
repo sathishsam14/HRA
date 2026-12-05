@@ -9,7 +9,7 @@ import ExcelJS from "exceljs";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
-import { getPythonApiUrl } from "@/lib/pythonApi";
+import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
@@ -175,7 +175,10 @@ export async function GET(request) {
 
     // Also include filtered Master BSM records so Export Excel matches MIS table
     try {
-      const mRes = await fetch(`${getPythonApiUrl()}/api/master-records`, { cache: "no-store" });
+      const mRes = await fetch(`${getPythonApiUrl()}/api/master-records`, {
+        headers: getPythonHeaders(),
+        cache: "no-store",
+      });
       if (mRes.ok) {
         const mData = await mRes.json();
         if (mData.success && Array.isArray(mData.rows)) {

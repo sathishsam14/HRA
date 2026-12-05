@@ -143,15 +143,13 @@ export async function rateMeeting(tx = null, userId = null) {
   }
 
   if (ratings.length === 0) {
-    for (const e of meetingEntries) {
-      ratings.push({
-        entry_id: e.entry_id,
-        status: e.placing != null ? "RATED" : "UNCHANGED",
-        recommended_change: 0,
-        recommended_rating: e.currat,
-        justification: "Pending",
-      });
-    }
+    return {
+      ok: false,
+      racesRated: 0,
+      entriesRated: 0,
+      results: [],
+      error: "Python /api/predict-meeting did not return predictions",
+    };
   }
 
   for (const r of ratings) {

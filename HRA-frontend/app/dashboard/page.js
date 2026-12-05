@@ -5,7 +5,7 @@ import Link from "next/link";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
-import { ArrowRight, Upload, FileText, CheckCircle2, Clock, AlertTriangle, Activity } from "lucide-react";
+import { ArrowRight, Upload, FileText, CheckCircle2, Clock, AlertTriangle, Activity, Loader2 } from "lucide-react";
 
 function DashboardContent() {
   const { user } = useAuth();
@@ -14,7 +14,7 @@ function DashboardContent() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/dashboard/stats")
+    fetch("/api/dashboard/stats", { cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         setData(json);
@@ -260,17 +260,22 @@ function DashboardContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF2F6]">
-                {waitingRaces.length === 0 ? (
+                {loading ? (
                   <tr>
                     <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
-                      {loading ? (
-                        "Loading races..."
-                      ) : (
-                        <div className="flex flex-col items-center justify-center py-2">
-                          <p className="text-sm font-semibold text-slate-700">No current races. Upload a race file.</p>
-                          <p className="text-xs text-slate-400 mt-0.5">Uploaded race cards awaiting handicapper review will appear here.</p>
-                        </div>
-                      )}
+                      <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
+                        <span>Checking storage &amp; loading races...</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : waitingRaces.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
+                      <div className="flex flex-col items-center justify-center py-2">
+                        <p className="text-sm font-semibold text-slate-700">No current races available.</p>
+                        <p className="text-xs text-slate-400 mt-0.5">Incoming race cards awaiting handicapper review will appear here once ingested.</p>
+                      </div>
                     </td>
                   </tr>
                 ) : (

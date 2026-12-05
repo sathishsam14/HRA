@@ -9,7 +9,7 @@ import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
-import { getPythonApiUrl } from "@/lib/pythonApi";
+import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
@@ -268,7 +268,7 @@ export async function GET(request) {
     try {
       const evRes = await fetch(`${getPythonApiUrl()}/api/report-evidence`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getPythonHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ horses: Array.from(buffer_horses) }),
       });
       if (evRes.ok) {

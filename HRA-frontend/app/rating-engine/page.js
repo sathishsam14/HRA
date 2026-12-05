@@ -91,7 +91,6 @@ function RatingEngineContent() {
   const { user } = useAuth();
   const canOverride = canPerform(user?.role, "OVERRIDE_RATING");
   const canSubmit = canPerform(user?.role, "SUBMIT_RACE");
-  const canGenerate = canPerform(user?.role, "GENERATE_RATINGS");
   const isManager = user?.role === ROLES.MANAGER;
   const [generateWarning, setGenerateWarning] = useState(null);
 
@@ -150,12 +149,24 @@ function RatingEngineContent() {
   const [ratingModeLabel, setRatingModeLabel] = useState("Pattern Mode");
   const [masterDataReady, setMasterDataReady] = useState(false);
   const [masterEntries, setMasterEntries] = useState(0);
-  const [generatingRating, setGeneratingRating] = useState(false);
-  const [ratingsStale, setRatingsStale] = useState(false);
   const [loadedReportSources, setLoadedReportSources] = useState([]);
 
-  // Fetch races from server with seamless fast caching
-  const loadRaces = async () => {
+  const clearClientRatingCache = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i);
+        if (k && (k.startsWith("hra_cache_rating_") || k.startsWith("hra_cache_mis_"))) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+    } catch {}
+  }, []);
+
+  // Fetch races from server with instant sessionStorage cache on module switch
+  const loadRaces = async (forceRefresh = false) => {
     const params = new URLSearchParams();
     if (venueFilter !== "ALL") params.set("venue", venueFilter);
     if (dateFilter !== "ALL") params.set("raceDate", dateFilter);
@@ -164,22 +175,10 @@ function RatingEngineContent() {
     if (categoryFilter !== "ALL") params.set("category", categoryFilter);
     if (distanceFilter !== "ALL") params.set("distance", distanceFilter);
 
-    try {
-      // Only show full-table loading spinner on initial cold load; instant cached update otherwise
-      if (races.length === 0) {
-        setLoading(true);
-      }
-      setError(null);
+    const cacheKey = `hra_cache_rating_${params.toString() || "default"}`;
+    let hasCachedData = false;
 
-      const res = await fetch(`/api/rating-engine/races?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        throw new Error("Failed to load race data from server");
-      }
-
-      const data = await res.json();
-
+    const applyPayload = (data) => {
       setFilterOptions(
         data.filters || {
           venues: [],
@@ -204,7 +203,6 @@ function RatingEngineContent() {
       if (data.masterEntries !== undefined) {
         setMasterEntries(data.masterEntries);
       }
-      setRatingsStale(Boolean(data.ratingsStale));
       setLoadedReportSources(
         Array.isArray(data.loadedReportSources)
           ? data.loadedReportSources
@@ -223,9 +221,56 @@ function RatingEngineContent() {
       } else {
         setSelectedRaceId(null);
       }
+    };
+
+    if (!forceRefresh && typeof window !== "undefined") {
+      try {
+        const cachedRaw = sessionStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached && cached.data && Array.isArray(cached.data.races) && cached.data.races.length > 0) {
+            hasCachedData = true;
+            applyPayload(cached.data);
+            setLoading(false);
+          }
+        }
+      } catch (cacheErr) {
+        console.warn("Rating Engine cache read error:", cacheErr);
+      }
+    }
+
+    try {
+      // Keep loading indicator visible until storage check & processing complete whenever no active races are cached
+      if (!hasCachedData && races.length === 0) {
+        setLoading(true);
+      }
+      setError(null);
+
+      const res = await fetch(`/api/rating-engine/races?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new Error("Failed to load race data from server");
+      }
+
+      const data = await res.json();
+      if (typeof window !== "undefined") {
+        try {
+          if (Array.isArray(data.races) && data.races.length > 0) {
+            sessionStorage.setItem(cacheKey, JSON.stringify({ data, timestamp: Date.now() }));
+          } else {
+            sessionStorage.removeItem(cacheKey);
+          }
+        } catch (saveErr) {
+          console.warn("Rating Engine cache save error:", saveErr);
+        }
+      }
+      applyPayload(data);
     } catch (err) {
       console.error("Error loading races:", err);
-      setError(err.message || "Failed to load races");
+      if (!hasCachedData) {
+        setError(err.message || "Failed to load races");
+      }
     } finally {
       setLoading(false);
     }
@@ -301,9 +346,23 @@ function RatingEngineContent() {
   // Target race to confirm for sticky bottom bar (Requirement 5)
   const [targetConfirmRaceId, setTargetConfirmRaceId] = useState(null);
 
+  const openConfirmRaces = useMemo(() => {
+    return races.filter((r) => r.status !== "REVIEWED");
+  }, [races]);
+
+  const totalConfirmHorses = useMemo(() => {
+    const source = openConfirmRaces.length > 0 ? openConfirmRaces : races;
+    return source.reduce((sum, r) => sum + (r.runnersCount ?? r.entries?.length ?? 0), 0);
+  }, [openConfirmRaces, races]);
+
   useEffect(() => {
     if (races.length > 0) {
-      if (!targetConfirmRaceId || !races.some((r) => r.id === targetConfirmRaceId)) {
+      if (
+        targetConfirmRaceId === "ALL" ||
+        (targetConfirmRaceId && races.some((r) => r.id === targetConfirmRaceId))
+      ) {
+        // Keep current selection
+      } else {
         setTargetConfirmRaceId(races[0].id);
       }
     } else {
@@ -312,10 +371,14 @@ function RatingEngineContent() {
   }, [races, targetConfirmRaceId]);
 
   const targetRaceToConfirm = useMemo(() => {
+    if (targetConfirmRaceId === "ALL") return null;
     return races.find((r) => r.id === targetConfirmRaceId) || currentRace;
   }, [races, targetConfirmRaceId, currentRace]);
 
-  const isTargetRaceReviewed = targetRaceToConfirm?.status === "REVIEWED";
+  const isTargetRaceReviewed =
+    targetConfirmRaceId === "ALL"
+      ? openConfirmRaces.length === 0
+      : targetRaceToConfirm?.status === "REVIEWED";
 
   // Active selected horse for explanation card
   const activeHorse = useMemo(() => {
@@ -346,67 +409,6 @@ function RatingEngineContent() {
   }, [currentHorses, workingDecisions]);
 
   const isRaceReviewed = currentRace?.status === "REVIEWED";
-
-  // Condition to enable/disable Generate Rating button
-  const isGenerateDisabled =
-    generatingRating ||
-    !masterDataReady ||
-    !currentHorses ||
-    currentHorses.length === 0;
-
-  // Handler for Generate Rating button: warns if an earlier race day is unconfirmed, then calls /api/rating-engine/re-rate
-  const handleGenerateRating = async () => {
-    if (isGenerateDisabled || !canGenerate) return;
-
-    const sortedOpenDates = [...(filterOptions.dates || [])].sort();
-    const selectedRaceObj =
-      selectedRaceId && selectedRaceId !== "ALL"
-        ? races.find((r) => r.id === selectedRaceId)
-        : null;
-    const referenceDate =
-      dateFilter && dateFilter !== "ALL"
-        ? dateFilter
-        : selectedRaceObj?.raceDate || sortedOpenDates[sortedOpenDates.length - 1] || null;
-    const earlierOpenDates = referenceDate
-      ? sortedOpenDates.filter((d) => d < referenceDate)
-      : [];
-
-    if (earlierOpenDates.length > 0) {
-      const proceed = window.confirm(
-        `Warning: Earlier race day(s) (${earlierOpenDates.join(", ")}) are not yet fully confirmed. Generate ratings anyway?`
-      );
-      if (!proceed) return;
-    }
-
-    try {
-      setGeneratingRating(true);
-      setGenerateWarning(null);
-
-      const res = await fetch("/api/rating-engine/re-rate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          raceId: selectedRaceId || "ALL",
-          raceDate: dateFilter || "ALL",
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to generate ratings");
-      }
-
-      if (data.warning) {
-        setGenerateWarning(data.warning);
-      }
-      await loadRaces();
-    } catch (err) {
-      console.error("Generate rating error:", err);
-      alert(err.message || "Failed to generate ratings.");
-    } finally {
-      setGeneratingRating(false);
-    }
-  };
 
   // Handle override save with immediate database persistence and audit logging
   const handleSaveOverride = async (overrideData) => {
@@ -448,84 +450,125 @@ function RatingEngineContent() {
       );
       setTimeout(() => setToastMessage(""), 5000);
       setOverrideModalHorse(null);
-      await loadRaces();
+      clearClientRatingCache();
+      await loadRaces(true);
     } catch (err) {
       console.error("Save override error:", err);
       alert(err.message || "Failed to save override");
     }
   };
 
-  // Submit race review to server (works per race - Requirement 5)
+  // Submit race review to server (supports single race OR "ALL" open races)
   const handleSubmitRace = async (raceIdToSubmit) => {
-    const targetId = raceIdToSubmit || (selectedRaceId !== "ALL" ? selectedRaceId : targetConfirmRaceId || currentRace?.id);
-    const raceObj = races.find((r) => r.id === targetId);
-    if (!raceObj || raceObj.status === "REVIEWED" || !canSubmit) return;
+    if (!canSubmit) return;
+    const isAllMode = raceIdToSubmit === "ALL";
+    const targetId = isAllMode
+      ? "ALL"
+      : raceIdToSubmit || (selectedRaceId !== "ALL" ? selectedRaceId : targetConfirmRaceId || currentRace?.id);
 
-    const horsesForThisRace = currentHorses.filter((h) => h.raceNo === raceObj.raceNo && h.raceDate === raceObj.raceDate);
+    const racesToSubmit =
+      targetId === "ALL"
+        ? races
+            .filter((r) => r.status !== "REVIEWED")
+            .sort((a, b) => String(a.raceDate).localeCompare(String(b.raceDate)) || a.raceNo - b.raceNo)
+        : [races.find((r) => r.id === targetId)].filter((r) => r && r.status !== "REVIEWED");
 
-    const raceUnresolved = horsesForThisRace.filter((h) => {
-      if (h.ratingStatus !== "NEEDS_HANDICAPPER") return false;
-      const working = workingDecisions[h.id];
-      if (working && Number.isFinite(working.finalChange) && Number.isFinite(working.finalRating)) return false;
-      if (h.overridden && Number.isFinite(h.finalChange)) return false;
-      return true;
-    });
+    if (racesToSubmit.length === 0) return;
 
-    if (raceUnresolved.length > 0) {
-      alert(
-        `Cannot submit Race ${raceObj.raceNo}: ${raceUnresolved.length} horse(s) with NEEDS_HANDICAPPER status must be decided by the Handicapper first.`
+    const getHorsesForRace = (raceObj) => {
+      const fromDisplayed = currentHorses.filter(
+        (h) => h.raceNo === raceObj.raceNo && h.raceDate === raceObj.raceDate
       );
-      return;
+      return fromDisplayed.length > 0 ? fromDisplayed : raceObj.entries || [];
+    };
+
+    // Pre-validate every selected race before submitting any
+    for (const raceObj of racesToSubmit) {
+      const horsesForThisRace = getHorsesForRace(raceObj);
+      const raceUnresolved = horsesForThisRace.filter((h) => {
+        if (h.ratingStatus !== "NEEDS_HANDICAPPER") return false;
+        const working = workingDecisions[h.id];
+        if (working && Number.isFinite(working.finalChange) && Number.isFinite(working.finalRating)) return false;
+        if (h.overridden && Number.isFinite(h.finalChange)) return false;
+        return true;
+      });
+      if (raceUnresolved.length > 0) {
+        alert(
+          `Cannot submit Race ${raceObj.raceNo}: ${raceUnresolved.length} horse(s) with NEEDS_HANDICAPPER status must be decided by the Handicapper first.`
+        );
+        return;
+      }
     }
 
     try {
       setSubmitting(true);
+      let confirmedRacesCount = 0;
+      let confirmedHorsesCount = 0;
+      let anyDayFinalized = false;
+      const allWarnings = [];
 
-      const decisionsPayload = horsesForThisRace.map((h) => {
-        const working = workingDecisions[h.id];
-        return {
-          entryId: h.id,
-          finalChange: working ? working.finalChange : h.finalChange,
-          finalRating: working ? working.finalRating : h.finalRating,
-          overridden: working ? working.overridden : h.overridden,
-          overrideReason: working ? working.overrideReason : h.overrideReason,
-        };
-      });
+      for (const raceObj of racesToSubmit) {
+        const horsesForThisRace = getHorsesForRace(raceObj);
+        const decisionsPayload = horsesForThisRace.map((h) => {
+          const working = workingDecisions[h.id];
+          return {
+            entryId: h.id,
+            finalChange: working ? working.finalChange : h.finalChange,
+            finalRating: working ? working.finalRating : h.finalRating,
+            overridden: working ? working.overridden : h.overridden,
+            overrideReason: working ? working.overrideReason : h.overrideReason,
+          };
+        });
 
-      const res = await fetch("/api/rating-engine/submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          raceId: raceObj.id,
-          decisions: decisionsPayload,
-        }),
-      });
+        const res = await fetch("/api/rating-engine/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            raceId: raceObj.id,
+            decisions: decisionsPayload,
+          }),
+        });
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || `Failed to submit Race ${raceObj.raceNo}`);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `Failed to submit Race ${raceObj.raceNo}`);
+        }
+        confirmedRacesCount += 1;
+        confirmedHorsesCount += decisionsPayload.length;
+        if (data.dayReportsFinalized) anyDayFinalized = true;
+        if (Array.isArray(data.reportAppendWarnings) && data.reportAppendWarnings.length > 0) {
+          allWarnings.push(...data.reportAppendWarnings);
+        }
       }
 
-      const repWarnText =
-        Array.isArray(data.reportAppendWarnings) && data.reportAppendWarnings.length > 0
-          ? ` Warning: ${data.reportAppendWarnings.join(" ")}`
-          : "";
-      setToastMessage(
-        data.dayReportsFinalized
-          ? `Race ${raceObj.raceNo} confirmed & all races of day completed — Master reports updated.${repWarnText}`
-          : `Race ${raceObj.raceNo} confirmed & appended to Master BSM.`
-      );
-      if (repWarnText) {
-        setGenerateWarning(data.reportAppendWarnings.join(" · "));
+      const repWarnText = allWarnings.length > 0 ? ` Warning: ${allWarnings.join(" ")}` : "";
+      if (targetId === "ALL") {
+        setToastMessage(
+          anyDayFinalized
+            ? `Confirmed all ${confirmedRacesCount} race(s) (${confirmedHorsesCount} horses) & Master BSM/reports updated.${repWarnText}`
+            : `Confirmed all ${confirmedRacesCount} race(s) (${confirmedHorsesCount} horses) & appended to Master BSM.`
+        );
+      } else {
+        const singleRace = racesToSubmit[0];
+        setToastMessage(
+          anyDayFinalized
+            ? `Race ${singleRace.raceNo} confirmed & all races of day completed — Master reports updated.${repWarnText}`
+            : `Race ${singleRace.raceNo} confirmed & appended to Master BSM.`
+        );
+      }
+      if (allWarnings.length > 0) {
+        setGenerateWarning(allWarnings.join(" · "));
       }
       setTimeout(() => setToastMessage(""), 6000);
 
       setWorkingDecisions({});
-      await loadRaces();
+      clearClientRatingCache();
+      await loadRaces(true);
     } catch (err) {
       console.error("Submit error:", err);
       alert(err.message || "An error occurred while submitting the race.");
+      clearClientRatingCache();
+      await loadRaces(true).catch(() => {});
     } finally {
       setSubmitting(false);
     }
@@ -704,37 +747,6 @@ function RatingEngineContent() {
         </div>
 
         <div className="flex items-center gap-3">
-          {canGenerate && (
-            <button
-              onClick={handleGenerateRating}
-              disabled={isGenerateDisabled}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold shadow-sm transition-all select-none ${
-                isGenerateDisabled
-                  ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
-                  : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-700/20 active:scale-[0.98]"
-              }`}
-              title={
-                !masterDataReady
-                  ? "Master data (BSM.xlsx) not loaded on backend"
-                  : !currentRace
-                  ? "No current race available"
-                  : "Run Python ML model on current race with report evidence"
-              }
-            >
-              {generatingRating ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-white" />
-                  <span>Calculating Ratings...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Generate Rating</span>
-                </>
-              )}
-            </button>
-          )}
-
           {isManager && (
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold border border-slate-200">
               <Lock className="w-3.5 h-3.5 text-slate-500" /> Read-Only Mode (Manager)
@@ -758,21 +770,6 @@ function RatingEngineContent() {
           >
             Dismiss
           </button>
-        </div>
-      )}
-
-      {/* Stale Ratings Notice */}
-      {ratingsStale && races.length > 0 && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-3.5 flex items-center justify-between gap-4 shadow-xs">
-          <div className="flex items-center gap-3 text-xs text-amber-900">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>
-              <strong>Ratings are out of date:</strong> A new Current Race or report file was uploaded after the last Generate Rating.
-              {canGenerate ? (
-                <> Click <strong>Generate Rating</strong> to update recommendations{canSubmit ? " before submitting" : ""}.</>
-              ) : null}
-            </span>
-          </div>
         </div>
       )}
 
@@ -1082,7 +1079,7 @@ function RatingEngineContent() {
                   <td colSpan={canOverride ? 14 : 13} className="px-4 py-12 text-center text-xs text-slate-500">
                     <div className="flex items-center justify-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
-                      <span>Loading race horses...</span>
+                      <span>Checking storage &amp; processing current race files...</span>
                     </div>
                   </td>
                 </tr>
@@ -1519,6 +1516,27 @@ function RatingEngineContent() {
                           : "None"}
                       </span>
                     </div>
+                    {activeHorseRace?.reportAvailability && (
+                      <div className="space-y-1 text-[11px] bg-white/80 rounded border border-slate-200/80 p-2">
+                        {[
+                          { key: "starter", label: "Starter" },
+                          { key: "vet", label: "Veterinary" },
+                          { key: "incident", label: "Incidence" },
+                          { key: "stewards", label: "Stipe" },
+                        ].map(({ key, label }) => {
+                          const st = activeHorseRace.reportAvailability?.[key];
+                          const isMissing = !st || st.source === "missing";
+                          return (
+                            <div key={key} className="flex justify-between gap-2">
+                              <span className="text-slate-500">{label}:</span>
+                              <span className={isMissing ? "text-amber-700 font-medium" : "text-emerald-700 font-semibold"}>
+                                {st?.message || `No ${label.toLowerCase()} report available for this date`}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div>
                       <span className="text-slate-500 block mb-0.5">Observations / Keywords:</span>
                       <span className="font-semibold text-slate-800 block text-[11px] leading-tight" title={parsed.reportsSummary || activeHorse.exception || "No adverse remarks"}>
@@ -1550,9 +1568,16 @@ function RatingEngineContent() {
                 <span className="text-slate-600 font-semibold">Confirm Race:</span>
                 <select
                   value={targetConfirmRaceId || (currentRace ? currentRace.id : "")}
-                  onChange={(e) => setTargetConfirmRaceId(parseInt(e.target.value, 10))}
+                  onChange={(e) =>
+                    setTargetConfirmRaceId(
+                      e.target.value === "ALL" ? "ALL" : parseInt(e.target.value, 10)
+                    )
+                  }
                   className="h-9 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-bold text-slate-800 cursor-pointer"
                 >
+                  <option value="ALL">
+                    All Races ({totalConfirmHorses} horses)
+                  </option>
                   {races.map((r) => (
                     <option key={r.id} value={r.id}>
                       Race {r.raceNo} ({r.runnersCount} horses)
@@ -1564,14 +1589,9 @@ function RatingEngineContent() {
             <button
               type="button"
               onClick={() => handleSubmitRace(targetConfirmRaceId || currentRace?.id)}
-              disabled={isTargetRaceReviewed || submitting || races.length === 0 || ratingsStale}
-              title={
-                ratingsStale
-                  ? "Ratings are out of date — click Generate Rating before submitting"
-                  : undefined
-              }
+              disabled={isTargetRaceReviewed || submitting || races.length === 0}
               className={`h-10 px-5 text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-2 ${
-                isTargetRaceReviewed || ratingsStale
+                isTargetRaceReviewed
                   ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
                   : submitting
                   ? "bg-blue-400 text-white cursor-wait"
@@ -1588,7 +1608,9 @@ function RatingEngineContent() {
                   ? "Race Confirmed (Locked)"
                   : submitting
                   ? "Submitting..."
-                  : `Confirm Race ${races.find(r => r.id === (targetConfirmRaceId || currentRace?.id))?.raceNo ?? ""}`}
+                  : targetConfirmRaceId === "ALL"
+                  ? `Confirm All Races (${totalConfirmHorses} horses)`
+                  : `Confirm Race ${races.find((r) => r.id === (targetConfirmRaceId || currentRace?.id))?.raceNo ?? ""}`}
               </span>
             </button>
           </div>
