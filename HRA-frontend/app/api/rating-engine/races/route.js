@@ -9,23 +9,52 @@ import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
-import { getCachedData } from "@/lib/serverCache.js";
-import { getPythonApiUrl } from "@/lib/pythonApi";
+import { getCachedData, invalidateServerCache } from "@/lib/serverCache.js";
+import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
+import { rateMeeting } from "@/lib/rate.js";
 import { syncPendingBackendToDb } from "@/lib/storageSync";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
   fetchHorseHistorySummary,
 } from "@/lib/rating/pythonData";
-import { getStaleRatingsStatus } from "@/lib/rating/staleCheck";
 
 export async function GET(request) {
   try {
     const session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_RATING_ENGINE, session);
 
-    // Automatically import any pending ingested files from Python backend into PostgreSQL before reading
-    await syncPendingBackendToDb(session?.id ?? null);
+    // Trigger Python backend storage fetch (when cold or cooldown elapsed) -> pending-sync -> DB import
+    const openCountBeforeSync = await db.race.count({ where: { status: "OPEN" } });
+    const syncResult = await syncPendingBackendToDb(session?.id ?? null, {
+      forceFetch: openCountBeforeSync === 0,
+    });
+
+    // Ensure all OPEN races are calculated automatically (using master + current reports) before rendering
+    const openUnratedCount = await db.race.count({
+      where: {
+        status: "OPEN",
+        entries: {
+          some: {
+            OR: [
+              { rating: { is: null } },
+              { rating: { is: { reasons: { equals: ["Pending"] } } } },
+            ],
+          },
+        },
+      },
+    });
+    let shouldRateOpen = openUnratedCount > 0;
+    if (!shouldRateOpen && syncResult?.hasNewStorageData) {
+      const anyOpenCount = await db.race.count({ where: { status: "OPEN" } });
+      shouldRateOpen = anyOpenCount > 0;
+    }
+    if (shouldRateOpen) {
+      const rateRes = await rateMeeting(null, session?.id ?? null).catch(() => null);
+      if (rateRes?.ok) {
+        invalidateServerCache();
+      }
+    }
 
     const { searchParams } = new URL(request.url);
     const cacheKey = searchParams.toString() || "default";
@@ -149,8 +178,10 @@ export async function GET(request) {
       const horseNamesForPython = [];
       const historyRequestEntries = [];
       const seenHistoryKeys = new Set();
+      const raceDatesForPython = new Set();
       for (const race of races) {
         const rDateStr = race.raceDate.toISOString().slice(0, 10);
+        raceDatesForPython.add(rDateStr);
         for (const entry of race.entries) {
           const hName = entry.horse?.name;
           if (!hName) continue;
@@ -172,13 +203,15 @@ export async function GET(request) {
       let loadedReportSources = [];
       let useConfirmedRaces = true;
 
-      const [evidenceRes, historyRes, modelInfoResult, staleStatus] = await Promise.all([
-        fetchReportEvidenceMap(horseNamesForPython, pythonApiUrl),
+      const [evidenceRes, historyRes, modelInfoResult] = await Promise.all([
+        fetchReportEvidenceMap(horseNamesForPython, pythonApiUrl, Array.from(raceDatesForPython)),
         fetchHorseHistorySummary(historyRequestEntries, pythonApiUrl),
-        fetch(`${pythonApiUrl}/api/model-info`, { cache: "no-store" })
+        fetch(`${pythonApiUrl}/api/model-info`, {
+          headers: getPythonHeaders(),
+          cache: "no-store",
+        })
           .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false }))
           .catch(() => ({ ok: false })),
-        getStaleRatingsStatus(races.map((r) => r.id)),
       ]);
 
       if (modelInfoResult?.ok && modelInfoResult.data) {
@@ -308,7 +341,7 @@ export async function GET(request) {
         return {
           id: race.id,
           venue: race.venue,
-          raceDate: race.raceDate.toISOString().slice(0, 10),
+          raceDate: raceDateStr,
           raceDateFormatted: race.raceDate.toLocaleDateString("en-GB", {
             day: "2-digit",
             month: "short",
@@ -321,6 +354,7 @@ export async function GET(request) {
           distance: race.distance,
           raceType: displayRaceType,
           status: race.status,
+          reportAvailability: evidenceRes.dateReports?.[raceDateStr] || null,
           runnersCount: entries.length,
           entries,
         };
@@ -358,9 +392,6 @@ export async function GET(request) {
         ratingModeLabel: activeRatingModeLabel,
         patternInfo,
         loadedReportSources,
-        ratingsStale: staleStatus.ratingsStale,
-        lastUploadAt: staleStatus.lastUploadAt,
-        lastGenerateAt: staleStatus.lastGenerateAt,
         masterDataReady,
         masterEntries,
         races: formattedRaces,

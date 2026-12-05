@@ -63,6 +63,7 @@ from ingestion import (
     ack_pending_db_sync,
     extract_report_structure,
     finalize_day_reports_in_master,
+    get_date_report_availability,
     get_pending_db_sync,
     get_storage_status_snapshot,
     run_folder_ingestion,
@@ -1422,6 +1423,7 @@ def get_horse_history_summary(payload: HorseHistoryRequest):
 
 class ReportEvidenceRequest(BaseModel):
     horses: List[str] = []
+    race_dates: List[str] = []
 
 
 @app.post("/api/report-evidence")
@@ -1429,10 +1431,11 @@ def get_report_evidence(payload: ReportEvidenceRequest):
     """
     Returns mined report evidence rows matching the client's 'Report Evidence' sheet:
     ['Horse', 'Report date', 'Source', 'Flag', 'Remark (truncated)'], sorted by horse, date.
+    Also reports per-date availability across master and current staged reports.
     Read-only: never triggers model rebuild/retraining.
     """
     req_names = {str(h).strip() for h in payload.horses if str(h).strip()}
-    ev = load_all_report_events(req_names)
+    ev = load_all_report_events(req_names) if req_names else pd.DataFrame()
 
     rows = []
     if ev is not None and not ev.empty:
@@ -1446,7 +1449,8 @@ def get_report_evidence(payload: ReportEvidenceRequest):
                 "remark": e["text"],
             })
 
-    return {"success": True, "evidence": rows}
+    date_reports = get_date_report_availability(payload.race_dates)
+    return {"success": True, "evidence": rows, "date_reports": date_reports}
 
 
 @app.get("/health")

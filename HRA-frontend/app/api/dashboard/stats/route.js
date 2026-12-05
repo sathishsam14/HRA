@@ -6,13 +6,40 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
-import { getCachedData } from "@/lib/serverCache.js";
+import { getCachedData, invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
+import { syncPendingBackendToDb } from "@/lib/storageSync";
+import { rateMeeting } from "@/lib/rate.js";
 
 export async function GET(request) {
   try {
     const session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_DASHBOARD, session);
+
+    // Check storage when opening Dashboard so any incoming current_race file finishes processing before rendering
+    const openCountBeforeSync = await db.race.count({ where: { status: "OPEN" } });
+    const syncRes = await syncPendingBackendToDb(session?.id ?? null, {
+      forceFetch: openCountBeforeSync === 0,
+    });
+    if (syncRes?.hasNewStorageData || openCountBeforeSync === 0) {
+      const openUnratedCount = await db.race.count({
+        where: {
+          status: "OPEN",
+          entries: {
+            some: {
+              OR: [
+                { rating: { is: null } },
+                { rating: { is: { reasons: { equals: ["Pending"] } } } },
+              ],
+            },
+          },
+        },
+      });
+      if (openUnratedCount > 0 || (syncRes?.hasNewStorageData && (await db.race.count({ where: { status: "OPEN" } })) > 0)) {
+        const rateRes = await rateMeeting(null, session?.id ?? null).catch(() => null);
+        if (rateRes?.ok) invalidateServerCache();
+      }
+    }
 
     const isAdmin = session?.role === "ADMIN";
     const payload = await getCachedData("dashboard_stats", isAdmin ? "admin" : "viewer", async () => {

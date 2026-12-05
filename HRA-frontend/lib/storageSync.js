@@ -9,6 +9,12 @@ import { importFile } from "./import/index.js";
 import { invalidateServerCache } from "./serverCache.js";
 
 let inFlightSyncPromise = null;
+let lastFetchNowAt = 0;
+const FETCH_COOLDOWN_MS = 45000;
+
+export function resetStorageFetchCooldown() {
+  lastFetchNowAt = 0;
+}
 
 export async function applyBackendPendingItemsToDb(items, userId = null) {
   if (!Array.isArray(items) || items.length === 0) {
@@ -147,29 +153,53 @@ export async function acknowledgeBackendSync(pythonUrl, acks) {
 }
 
 /**
- * Pulls pending items from Python /api/storage/pending-sync, imports them into PostgreSQL,
- * and acknowledges saved items back to Python. Coalesces concurrent calls safely.
+ * Triggers Python backend storage fetch (/api/storage/fetch-now), pulls pending items
+ * (/api/storage/pending-sync), imports them into PostgreSQL, and acknowledges saved items
+ * back to Python. Coalesces concurrent calls safely.
  */
-export async function syncPendingBackendToDb(userId = null) {
+export async function syncPendingBackendToDb(userId = null, options = {}) {
   if (inFlightSyncPromise) {
     return inFlightSyncPromise;
   }
 
   inFlightSyncPromise = (async () => {
     const pythonUrl = getPythonApiUrl();
+    let fetchChanged = false;
     try {
+      const now = Date.now();
+      const forceFetch = Boolean(options?.forceFetch);
+      const shouldRunFetch = forceFetch || lastFetchNowAt === 0 || now - lastFetchNowAt >= FETCH_COOLDOWN_MS;
+      if (shouldRunFetch) {
+        try {
+          const fetchRes = await fetch(`${pythonUrl}/api/storage/fetch-now`, {
+            method: "POST",
+            headers: getPythonHeaders(),
+            cache: "no-store",
+          });
+          if (fetchRes.ok) {
+            lastFetchNowAt = Date.now();
+            const fetchJson = await fetchRes.json().catch(() => ({}));
+            if (fetchJson?.saved > 0 || fetchJson?.master_changed || fetchJson?.reports_changed) {
+              fetchChanged = true;
+            }
+          }
+        } catch {
+          // Non-fatal if storage fetch temporarily fails; still drain pending-sync
+        }
+      }
+
       const pendingRes = await fetch(`${pythonUrl}/api/storage/pending-sync`, {
         headers: getPythonHeaders(),
         cache: "no-store",
       });
       if (!pendingRes.ok) {
-        return { synced: 0, error: `HTTP ${pendingRes.status}` };
+        return { synced: 0, hasNewStorageData: fetchChanged, error: `HTTP ${pendingRes.status}` };
       }
 
       const pendingJson = await pendingRes.json().catch(() => ({}));
       const items = pendingJson.items || [];
       if (items.length === 0) {
-        return { synced: 0, dbResults: [] };
+        return { synced: 0, hasNewStorageData: fetchChanged, dbResults: [] };
       }
 
       const { acks, dbResults } = await applyBackendPendingItemsToDb(items, userId);
@@ -177,9 +207,13 @@ export async function syncPendingBackendToDb(userId = null) {
         await acknowledgeBackendSync(pythonUrl, acks);
         invalidateServerCache();
       }
-      return { synced: acks.length, dbResults };
+      return {
+        synced: acks.length,
+        hasNewStorageData: Boolean(acks.length > 0 || fetchChanged),
+        dbResults,
+      };
     } catch (err) {
-      return { synced: 0, error: err.message };
+      return { synced: 0, hasNewStorageData: fetchChanged, error: err.message };
     } finally {
       inFlightSyncPromise = null;
     }

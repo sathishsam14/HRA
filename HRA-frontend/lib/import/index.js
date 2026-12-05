@@ -1456,8 +1456,18 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
   const tSaved = Date.now();
   console.log(`⏱️ [IMPORT:${fileType}] Saved to database in ${tSaved - tValidated}ms`);
 
-  // Data ingested and report remarks linked. Ratings are computed when the user clicks 'Generate Rating'
+  // Automatically calculate ratings whenever Current Race or report data is imported
   let ratedCount = 0;
+  if (fileType === "RACE" || ["STARTER", "VETERINARY", "INCIDENT", "STIPE"].includes(fileType)) {
+    try {
+      const rateRes = await rateMeeting(null, uploadedBy);
+      if (rateRes?.ok) {
+        ratedCount = rateRes.racesRated || 0;
+      }
+    } catch (err) {
+      console.warn(`Could not auto-rate open races after ${fileType} import:`, err.message);
+    }
+  }
 
   const tRated = Date.now();
   console.log(`⏱️ [IMPORT:${fileType}] Auto-rated in ${tRated - tSaved}ms (${ratedCount} race(s)). Total: ${tRated - t0}ms`);
