@@ -115,20 +115,42 @@ function MisContent() {
     });
   };
 
-  const renderExpandableCell = (rowId, rawText, { maxChars = 60, isExpanded = false, badgeClass = "" } = {}) => {
+  const renderExpandableCell = (rowId, rawText, { maxChars = 30, isExpanded = false, badgeClass = "" } = {}) => {
     const text = rawText && String(rawText).trim() ? String(rawText).trim() : "—";
     if (text === "—") return "—";
     const needsTruncate = text.length > maxChars;
     const shownText = isExpanded || !needsTruncate ? text : `${text.slice(0, maxChars).trimEnd()}...`;
 
-    return (
-      <div className={isExpanded ? "min-w-[240px] max-w-[380px] whitespace-normal break-words leading-relaxed" : "max-w-[220px] whitespace-normal break-words leading-snug"}>
-        {badgeClass ? (
-          <span className={`inline-block px-1.5 py-0.5 rounded border ${badgeClass}`}>
+    if (!isExpanded) {
+      return (
+        <div className="flex items-center gap-1.5 max-w-[240px] whitespace-nowrap">
+          <span
+            className={badgeClass ? `inline-block max-w-[175px] truncate px-1.5 py-0.5 rounded border ${badgeClass}` : "inline-block max-w-[175px] truncate"}
+            title={text}
+          >
             {shownText}
           </span>
+          {needsTruncate && (
+            <button
+              type="button"
+              onClick={(e) => toggleRowExpanded(rowId, e)}
+              className="text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              See more
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-w-[260px] max-w-[400px] whitespace-normal break-words leading-relaxed">
+        {badgeClass ? (
+          <span className={`inline-block px-1.5 py-0.5 rounded border ${badgeClass}`}>
+            {text}
+          </span>
         ) : (
-          <span>{shownText}</span>
+          <span>{text}</span>
         )}
         {needsTruncate && (
           <button
@@ -136,7 +158,7 @@ function MisContent() {
             onClick={(e) => toggleRowExpanded(rowId, e)}
             className="ml-1.5 text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline whitespace-nowrap cursor-pointer"
           >
-            {isExpanded ? "See less" : "See more"}
+            See less
           </button>
         )}
       </div>
@@ -687,23 +709,23 @@ function MisContent() {
                   PENETROMETER
                 </th>
                 {/* 22. Railing position */}
-                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[85px]">
+                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[210px]">
                   RAILING
                 </th>
                 {/* 23. Starter report observations */}
-                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[120px]">
+                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[190px]">
                   STARTER OBS
                 </th>
                 {/* 24. Veterinary report observations */}
-                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[120px]">
+                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[190px]">
                   VETERINARY OBS
                 </th>
                 {/* 25. Incidence report observations */}
-                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[140px]">
+                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[190px]">
                   INCIDENCE OBS
                 </th>
                 {/* 26. Stipe report observations */}
-                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[140px]">
+                <th className="px-3 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[190px]">
                   STIPE OBS
                 </th>
                 {/* 27. Rating Status */}
@@ -850,43 +872,43 @@ function MisContent() {
                         {h.penetrometer}
                       </td>
                       {/* 22. Railing */}
-                      <td className="px-3 py-2 text-slate-700 align-top">
-                        {renderExpandableCell(h.id, h.railing, { maxChars: 45, isExpanded })}
+                      <td className={`px-3 py-2 text-slate-700 ${isExpanded ? "align-top" : "align-middle"}`}>
+                        {renderExpandableCell(h.id, h.railing, { maxChars: 24, isExpanded })}
                       </td>
                       {/* 23. Starter Obs */}
-                      <td className="px-3 py-2 text-slate-600 text-[11px] align-top">
+                      <td className={`px-3 py-2 text-slate-600 text-[11px] ${isExpanded ? "align-top" : "align-middle"}`}>
                         {renderExpandableCell(h.id, h.starterReport, {
-                          maxChars: 55,
+                          maxChars: 26,
                           isExpanded,
                           badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
                         })}
                       </td>
                       {/* 24. Veterinary Obs */}
-                      <td className="px-3 py-2 text-slate-600 text-[11px] align-top">
+                      <td className={`px-3 py-2 text-slate-600 text-[11px] ${isExpanded ? "align-top" : "align-middle"}`}>
                         {renderExpandableCell(h.id, h.veterinaryReport, {
-                          maxChars: 55,
+                          maxChars: 26,
                           isExpanded,
                           badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
                         })}
                       </td>
                       {/* 25. Incidence Obs */}
-                      <td className="px-3 py-2 text-slate-600 text-[11px] align-top">
+                      <td className={`px-3 py-2 text-slate-600 text-[11px] ${isExpanded ? "align-top" : "align-middle"}`}>
                         {renderExpandableCell(h.id, h.incidentReport, {
-                          maxChars: 55,
+                          maxChars: 26,
                           isExpanded,
                           badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
                         })}
                       </td>
                       {/* 26. Stipe Obs */}
-                      <td className="px-3 py-2 text-slate-600 text-[11px] align-top">
+                      <td className={`px-3 py-2 text-slate-600 text-[11px] ${isExpanded ? "align-top" : "align-middle"}`}>
                         {renderExpandableCell(h.id, h.stipeReport, {
-                          maxChars: 55,
+                          maxChars: 26,
                           isExpanded,
                           badgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200",
                         })}
                       </td>
                       {/* 27. Rating Status */}
-                      <td className="px-3 py-2 whitespace-nowrap text-center align-top">
+                      <td className={`px-3 py-2 whitespace-nowrap text-center ${isExpanded ? "align-top" : "align-middle"}`}>
                         <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
                           h.status === "RATED"
                             ? "bg-emerald-50 text-emerald-700 border-emerald-200"
@@ -900,7 +922,7 @@ function MisContent() {
                         </span>
                       </td>
                       {/* 28. Override */}
-                      <td className="px-3 py-2 whitespace-nowrap text-center align-top">
+                      <td className={`px-3 py-2 whitespace-nowrap text-center ${isExpanded ? "align-top" : "align-middle"}`}>
                         {h.overridden ? (
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
                             Yes
@@ -912,7 +934,7 @@ function MisContent() {
                         )}
                       </td>
                       {/* 29. Rating Change */}
-                      <td className="px-3 py-2 whitespace-nowrap text-right tabular-nums font-bold align-top">
+                      <td className={`px-3 py-2 whitespace-nowrap text-right tabular-nums font-bold ${isExpanded ? "align-top" : "align-middle"}`}>
                         <span
                           className={
                             isPositive
@@ -926,8 +948,8 @@ function MisContent() {
                         </span>
                       </td>
                       {/* 30. Reason Explanation */}
-                      <td className="px-4 py-2 text-slate-600 text-xs align-top">
-                        {renderExpandableCell(h.id, h.reasonExplanation, { maxChars: 70, isExpanded })}
+                      <td className={`px-4 py-2 text-slate-600 text-xs ${isExpanded ? "align-top" : "align-middle"}`}>
+                        {renderExpandableCell(h.id, h.reasonExplanation, { maxChars: 34, isExpanded })}
                       </td>
                     </tr>
                   );
