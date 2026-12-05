@@ -26,6 +26,7 @@ export async function fetchReportEvidenceMap(horseNames, pythonApiUrl, raceDates
       headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ horses: uniqueHorses, race_dates: uniqueDates }),
       cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
       return { ok: false, byHorse, dateReports: {} };
@@ -132,6 +133,7 @@ export async function fetchHorseHistorySummary(entries, pythonApiUrl) {
       headers: getPythonHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ entries }),
       cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
       return { ok: false, summaries: {} };

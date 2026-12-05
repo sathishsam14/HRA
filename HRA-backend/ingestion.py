@@ -106,6 +106,10 @@ def _pending_sync_path() -> str:
     return os.path.join(_data_dir(), "pending_db_sync.json")
 
 
+def _master_sync_meta_path() -> str:
+    return os.path.join(_data_dir(), ".master_sync_meta.json")
+
+
 # Keep exported defaults matching initial env for callers importing constants cleanly
 MASTER_DIR = _data_dir()
 ARCHIVE_DIR = _archive_dir()
@@ -135,7 +139,7 @@ SOURCE_TO_FILETYPE: Dict[str, str] = {
     "stewards": "STIPE",
 }
 
-_ingest_lock = threading.Lock()
+_ingest_lock = threading.RLock()
 
 
 def compute_sha256(path: str) -> str:
@@ -305,66 +309,164 @@ def _local_master_report_path(src: str) -> str:
     return os.path.join(_master_reports_dir(), MASTER_REPORT_CANONICAL[src])
 
 
+def _clear_ingested_entries_for_roles(roles: set[str]) -> None:
+    if not roles:
+        return
+    index_path = _ingested_index_path()
+    idx = _read_json(index_path, {})
+    if not isinstance(idx, dict) or not idx:
+        return
+    filtered = {
+        sha: rec
+        for sha, rec in idx.items()
+        if not (isinstance(rec, dict) and rec.get("role") in roles)
+    }
+    if len(filtered) != len(idx):
+        _atomic_write_json(index_path, filtered)
+
+
 def sync_master_from_storage(storage: Optional[StorageBackend] = None) -> Dict[str, Any]:
     """
     Synchronizes master/BSM.xlsx and master/<report>.docx from StorageBackend down
-    to local working files when missing locally or updated remotely.
+    to local working files when missing locally, replaced, or deleted remotely.
     Never creates files on Google Drive.
     """
-    st = storage or get_storage()
-    synced: Dict[str, Any] = {"bsm_synced": False, "reports_synced": []}
-    bsm_path = _default_bsm_path()
-    master_dir = _data_dir()
-    master_rep_dir = _master_reports_dir()
+    with _ingest_lock:
+        st = storage or get_storage()
+        synced: Dict[str, Any] = {
+            "bsm_synced": False,
+            "bsm_removed": False,
+            "reports_synced": [],
+            "reports_removed": [],
+        }
+        bsm_path = _default_bsm_path()
+        master_dir = _data_dir()
+        master_rep_dir = _master_reports_dir()
+        meta_path = _master_sync_meta_path()
+        sync_meta: Dict[str, Any] = _read_json(meta_path, {})
+        if not isinstance(sync_meta, dict):
+            sync_meta = {}
+        meta_dirty = False
+        roles_to_clear: set[str] = set()
 
-    master_items = st.list(FOLDER_MASTER)
-    by_lower = {it.name.lower(): it for it in master_items}
+        master_items = st.list(FOLDER_MASTER)
+        by_lower = {it.name.lower(): it for it in master_items}
 
-    bsm_item = by_lower.get("bsm.xlsx")
-    if bsm_item is not None:
-        need_dl = not os.path.isfile(bsm_path)
-        if not need_dl and bsm_item.size and os.path.getsize(bsm_path) != bsm_item.size:
-            need_dl = True
-        if need_dl:
-            os.makedirs(master_dir, exist_ok=True)
-            tmp_dl = os.path.join(master_dir, f".dl_bsm_{uuid.uuid4().hex}.xlsx")
-            try:
-                st.download(bsm_item, tmp_dl)
-                validate_bsm_content(tmp_dl)
-                os.replace(tmp_dl, bsm_path)
+        bsm_item = by_lower.get("bsm.xlsx")
+        if bsm_item is not None:
+            prev_bsm = sync_meta.get("bsm") if isinstance(sync_meta.get("bsm"), dict) else {}
+            need_dl = not os.path.isfile(bsm_path)
+            if not need_dl and bsm_item.size and os.path.getsize(bsm_path) != bsm_item.size:
+                need_dl = True
+            if not need_dl and prev_bsm and (
+                prev_bsm.get("id") != bsm_item.id
+                or (bsm_item.modified_time and prev_bsm.get("modified_time") != bsm_item.modified_time)
+            ):
+                need_dl = True
+            if need_dl:
+                os.makedirs(master_dir, exist_ok=True)
+                tmp_dl = os.path.join(master_dir, f".dl_bsm_{uuid.uuid4().hex}.xlsx")
+                try:
+                    st.download(bsm_item, tmp_dl)
+                    validate_bsm_content(tmp_dl)
+                    os.replace(tmp_dl, bsm_path)
+                    sync_meta["bsm"] = {
+                        "id": bsm_item.id,
+                        "size": bsm_item.size,
+                        "modified_time": bsm_item.modified_time,
+                    }
+                    meta_dirty = True
+                    roles_to_clear.add("MASTER")
+                    synced["bsm_synced"] = True
+                except Exception as e:
+                    if os.path.exists(tmp_dl):
+                        os.remove(tmp_dl)
+                    print(f"⚠️ [STORAGE] Failed to sync master/BSM.xlsx: {e}")
+            elif not prev_bsm and os.path.isfile(bsm_path):
+                sync_meta["bsm"] = {
+                    "id": bsm_item.id,
+                    "size": bsm_item.size,
+                    "modified_time": bsm_item.modified_time,
+                }
+                meta_dirty = True
+        else:
+            if os.path.isfile(bsm_path):
+                try:
+                    os.remove(bsm_path)
+                except OSError:
+                    pass
                 synced["bsm_synced"] = True
-            except Exception as e:
-                if os.path.exists(tmp_dl):
-                    os.remove(tmp_dl)
-                print(f"⚠️ [STORAGE] Failed to sync master/BSM.xlsx: {e}")
+                synced["bsm_removed"] = True
+            if "bsm" in sync_meta:
+                sync_meta.pop("bsm", None)
+                meta_dirty = True
+            if synced["bsm_removed"]:
+                roles_to_clear.add("MASTER")
 
-    os.makedirs(master_rep_dir, exist_ok=True)
-    for src, aliases in MASTER_REPORT_ALIASES.items():
-        found_item = None
-        for alias in aliases:
-            if alias.lower() in by_lower:
-                found_item = by_lower[alias.lower()]
-                break
-        if found_item is None:
-            continue
+        os.makedirs(master_rep_dir, exist_ok=True)
+        for src, aliases in MASTER_REPORT_ALIASES.items():
+            found_item = None
+            for alias in aliases:
+                if alias.lower() in by_lower:
+                    found_item = by_lower[alias.lower()]
+                    break
+            local_dst = _local_master_report_path(src)
+            if found_item is None:
+                if os.path.isfile(local_dst):
+                    try:
+                        os.remove(local_dst)
+                    except OSError:
+                        pass
+                    synced["reports_synced"].append(src)
+                    synced["reports_removed"].append(src)
+                    roles_to_clear.add(SOURCE_TO_FILETYPE[src])
+                if src in sync_meta:
+                    sync_meta.pop(src, None)
+                    meta_dirty = True
+                continue
 
-        local_dst = _local_master_report_path(src)
-        need_dl = not os.path.isfile(local_dst)
-        if not need_dl and found_item.size and os.path.getsize(local_dst) != found_item.size:
-            need_dl = True
-        if need_dl:
-            tmp_dl = os.path.join(master_rep_dir, f".dl_{src}_{uuid.uuid4().hex}.docx")
-            try:
-                st.download(found_item, tmp_dl)
-                validate_report_content(tmp_dl)
-                os.replace(tmp_dl, local_dst)
-                synced["reports_synced"].append(src)
-            except Exception as e:
-                if os.path.exists(tmp_dl):
-                    os.remove(tmp_dl)
-                print(f"⚠️ [STORAGE] Failed to sync master report for {src}: {e}")
+            prev_rep = sync_meta.get(src) if isinstance(sync_meta.get(src), dict) else {}
+            need_dl = not os.path.isfile(local_dst)
+            if not need_dl and found_item.size and os.path.getsize(local_dst) != found_item.size:
+                need_dl = True
+            if not need_dl and prev_rep and (
+                prev_rep.get("id") != found_item.id
+                or (found_item.modified_time and prev_rep.get("modified_time") != found_item.modified_time)
+            ):
+                need_dl = True
+            if need_dl:
+                tmp_dl = os.path.join(master_rep_dir, f".dl_{src}_{uuid.uuid4().hex}.docx")
+                try:
+                    st.download(found_item, tmp_dl)
+                    validate_report_content(tmp_dl)
+                    os.replace(tmp_dl, local_dst)
+                    sync_meta[src] = {
+                        "id": found_item.id,
+                        "size": found_item.size,
+                        "modified_time": found_item.modified_time,
+                    }
+                    meta_dirty = True
+                    roles_to_clear.add(SOURCE_TO_FILETYPE[src])
+                    synced["reports_synced"].append(src)
+                except Exception as e:
+                    if os.path.exists(tmp_dl):
+                        os.remove(tmp_dl)
+                    print(f"⚠️ [STORAGE] Failed to sync master report for {src}: {e}")
+            elif not prev_rep and os.path.isfile(local_dst):
+                sync_meta[src] = {
+                    "id": found_item.id,
+                    "size": found_item.size,
+                    "modified_time": found_item.modified_time,
+                }
+                meta_dirty = True
 
-    return synced
+        if meta_dirty:
+            os.makedirs(master_dir, exist_ok=True)
+            _atomic_write_json(meta_path, sync_meta)
+        if roles_to_clear:
+            _clear_ingested_entries_for_roles(roles_to_clear)
+
+        return synced
 
 
 def _find_master_report_item(st: StorageBackend, src: str) -> Optional[StorageItem]:
@@ -791,20 +893,23 @@ def run_folder_ingestion(
                                 continue
 
                         if existing_rec and existing_rec.get("status") in ("master_init", "processed") and os.path.isfile(local_master_docx):
-                            st.move(item, FOLDER_PROCESSED)
-                            skipped_count += 1
-                            events.append({
-                                "name": item.name,
-                                "folder": item.folder,
-                                "fileType": ft_label,
-                                "status": "SKIPPED",
-                                "sha256": sha,
-                                "size": size,
-                                "movedTo": FOLDER_PROCESSED,
-                                "message": "Duplicate SHA-256 hash already processed.",
-                                "at": datetime.now().isoformat(),
-                            })
-                            continue
+                            rec_dates = existing_rec.get("dates") or []
+                            master_dates_existing = set(extract_report_structure(local_master_docx)[0])
+                            if rec_dates and all(d in master_dates_existing for d in rec_dates):
+                                st.move(item, FOLDER_PROCESSED)
+                                skipped_count += 1
+                                events.append({
+                                    "name": item.name,
+                                    "folder": item.folder,
+                                    "fileType": ft_label,
+                                    "status": "SKIPPED",
+                                    "sha256": sha,
+                                    "size": size,
+                                    "movedTo": FOLDER_PROCESSED,
+                                    "message": "Duplicate SHA-256 hash already present in master report.",
+                                    "at": datetime.now().isoformat(),
+                                })
+                                continue
 
                         conv_docx = os.path.join(tmp_dir, f"conv_{src}_{uuid.uuid4().hex}.docx")
                         convert_report_fn(dl_path, conv_docx)

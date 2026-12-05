@@ -22,7 +22,19 @@ export async function GET(request) {
     await requireRole(PERMISSIONS.VIEW_MIS, session);
 
     const { searchParams } = new URL(request.url);
-    const cacheKey = searchParams.toString() || "default";
+    const pythonApiUrl = getPythonApiUrl();
+    const masterRes = await fetch(`${pythonApiUrl}/api/master-records`, {
+      headers: getPythonHeaders(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(12000),
+    })
+      .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false }))
+      .catch(() => ({ ok: false }));
+
+    const masterVersion = masterRes?.ok
+      ? `${masterRes.data?.data_version ?? "v"}_${masterRes.data?.totalCount ?? 0}`
+      : "err";
+    const cacheKey = `${searchParams.toString() || "default"}::mv_${masterVersion}`;
 
     const payload = await getCachedData("mis_report", cacheKey, async () => {
       const venue = searchParams.get("venue");
@@ -54,17 +66,8 @@ export async function GET(request) {
         ],
       });
 
-      const pythonApiUrl = getPythonApiUrl();
       const dbHorseNames = dbEntries.map((e) => e.horse?.name).filter(Boolean);
-      const [evidenceRes, masterRes] = await Promise.all([
-        fetchReportEvidenceMap(dbHorseNames, pythonApiUrl),
-        fetch(`${pythonApiUrl}/api/master-records`, {
-          headers: getPythonHeaders(),
-          cache: "no-store",
-        })
-          .then(async (r) => (r.ok ? { ok: true, data: await r.json() } : { ok: false }))
-          .catch(() => ({ ok: false })),
-      ]);
+      const evidenceRes = await fetchReportEvidenceMap(dbHorseNames, pythonApiUrl);
 
       const dbRows = dbEntries.map((e) => {
         const r = e.race;
@@ -120,15 +123,26 @@ export async function GET(request) {
         };
       });
 
-      // 2. Fetch all master Excel (BSM.xlsx) records from Python backend
+      // 2. Fetch all master Excel (BSM.xlsx) records from Python backend & deduplicate against dbRows
       let masterRows = [];
       let masterOk = false;
       if (masterRes?.ok && masterRes.data?.success && Array.isArray(masterRes.data.rows)) {
         masterRows = masterRes.data.rows;
-        masterOk = masterRows.length > 0;
+        masterOk = true;
       }
 
-      const combinedRows = [...dbRows, ...masterRows];
+      const dbRowKeys = new Set(
+        dbRows.map(
+          (r) =>
+            `${String(r.raceDate || "").slice(0, 10)}|${String(r.raceNo ?? "")}|${String(r.horseName || "").trim().toUpperCase()}`
+        )
+      );
+      const dedupedMasterRows = masterRows.filter((r) => {
+        const key = `${String(r.raceDate || "").slice(0, 10)}|${String(r.raceNo ?? "")}|${String(r.horseName || "").trim().toUpperCase()}`;
+        return !dbRowKeys.has(key);
+      });
+
+      const combinedRows = [...dbRows, ...dedupedMasterRows];
 
       // 3. Build filter options across all MIS records (DB confirmed + BSM master)
       const venues = Array.from(new Set(combinedRows.map((r) => r.venue))).filter((v) => v && v !== "—");

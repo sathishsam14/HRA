@@ -207,7 +207,7 @@ export default function OverrideDialog({
                 setReason(e.target.value);
                 if (error) setError("");
               }}
-              placeholder="e.g. Wide bend, carried out by #3 entering straight. Stewards and patrol film review confirm runner lost ~2 lengths without fault of jockey."
+              placeholder="e.g. Wide bend, carried out by #3 entering straight. Stipe and patrol film review confirm runner lost ~2 lengths without fault of jockey."
               className="w-full p-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-transparent text-slate-900"
             />
             {error && (

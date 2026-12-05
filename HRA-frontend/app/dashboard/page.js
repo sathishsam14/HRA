@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState, useEffect } from "react";
+import React, { Suspense, useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
@@ -12,18 +12,38 @@ function DashboardContent() {
   const isAdmin = user?.role === "ADMIN";
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const isFetchingRef = useRef(false);
+
+  const loadStats = async (silent = false) => {
+    if (silent && isFetchingRef.current) return;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+    isFetchingRef.current = true;
+    try {
+      const res = await fetch("/api/dashboard/stats", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!silent || (json?.stats?.racesAwaitingReview ?? 0) > 0) {
+        setData(json);
+      }
+    } catch (err) {
+      if (!silent) {
+        console.error("Dashboard data load error:", err);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      isFetchingRef.current = false;
+      if (!silent) {
+        setLoading(false);
+      }
+    }
+  };
 
   useEffect(() => {
-    fetch("/api/dashboard/stats", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((json) => {
-        setData(json);
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error("Dashboard data load error:", err);
-        setLoading(false);
-      });
+    loadStats(false);
   }, []);
 
   const stats = data?.stats || {
@@ -32,6 +52,32 @@ function DashboardContent() {
     horsesNeedingHandicapper: 0,
     overridesThisSeason: 0,
   };
+
+  // Silent background check ONLY while no races are awaiting review (stops once open races load)
+  useEffect(() => {
+    if (loading || !data || stats.racesAwaitingReview > 0) return;
+
+    const POLL_INTERVAL_MS = 15000;
+    const runSilentCheck = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      loadStats(true);
+    };
+
+    const intervalId = setInterval(runSilentCheck, POLL_INTERVAL_MS);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        runSilentCheck();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [loading, data, stats.racesAwaitingReview]);
 
   const uploadedFiles = data?.lastUploadedFiles || [];
   const waitingRaces = data?.races || [];

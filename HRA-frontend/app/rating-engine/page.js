@@ -66,7 +66,7 @@ function parseJustification(text) {
   const downMatch = text.match(/Statistical downgrade likelihood[^:]*:\s*(\d+%)/i);
   const numMatch = text.match(/Numerical indicators:\s*([^.(]+)/i);
   const adjMatch = text.match(/model adjustment to the rule value\s*([+-]?\d+(?:\.\d+)?)/i);
-  const repMatch = text.match(/Steward\/vet\/starter reports[^:]*:\s*([^.]+)/i);
+  const repMatch = text.match(/(?:Steward|Stipe)\/vet\/starter reports[^:]*:\s*([^.]+)/i);
   const noRepMatch = text.match(/No adverse remarks/i);
 
   return {
@@ -76,7 +76,7 @@ function parseJustification(text) {
     numericalIndicators: numMatch ? numMatch[1].trim() : null,
     modelAdjustment: adjMatch ? adjMatch[1] : null,
     reportsSummary: repMatch
-      ? repMatch[1].trim()
+      ? repMatch[1].trim().replace(/\bstewards?'?\b/gi, "stipe")
       : noRepMatch
       ? "Checked clear: No adverse remarks in reports"
       : null,
@@ -151,6 +151,8 @@ function RatingEngineContent() {
   const [masterEntries, setMasterEntries] = useState(0);
   const [loadedReportSources, setLoadedReportSources] = useState([]);
 
+  const isFetchingRacesRef = useRef(false);
+
   const clearClientRatingCache = useCallback(() => {
     if (typeof window === "undefined") return;
     try {
@@ -166,7 +168,11 @@ function RatingEngineContent() {
   }, []);
 
   // Fetch races from server with instant sessionStorage cache on module switch
-  const loadRaces = async (forceRefresh = false) => {
+  const loadRaces = async (forceRefresh = false, { silent = false } = {}) => {
+    if (silent && isFetchingRacesRef.current) {
+      return;
+    }
+
     const params = new URLSearchParams();
     if (venueFilter !== "ALL") params.set("venue", venueFilter);
     if (dateFilter !== "ALL") params.set("raceDate", dateFilter);
@@ -223,7 +229,7 @@ function RatingEngineContent() {
       }
     };
 
-    if (!forceRefresh && typeof window !== "undefined") {
+    if (!forceRefresh && !silent && typeof window !== "undefined") {
       try {
         const cachedRaw = sessionStorage.getItem(cacheKey);
         if (cachedRaw) {
@@ -239,15 +245,21 @@ function RatingEngineContent() {
       }
     }
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+    isFetchingRacesRef.current = true;
     try {
       // Keep loading indicator visible until storage check & processing complete whenever no active races are cached
-      if (!hasCachedData && races.length === 0) {
+      if (!silent && !hasCachedData && races.length === 0) {
         setLoading(true);
       }
-      setError(null);
+      if (!silent) {
+        setError(null);
+      }
 
       const res = await fetch(`/api/rating-engine/races?${params.toString()}`, {
         cache: "no-store",
+        signal: controller.signal,
       });
       if (!res.ok) {
         throw new Error("Failed to load race data from server");
@@ -259,26 +271,69 @@ function RatingEngineContent() {
           if (Array.isArray(data.races) && data.races.length > 0) {
             sessionStorage.setItem(cacheKey, JSON.stringify({ data, timestamp: Date.now() }));
           } else {
-            sessionStorage.removeItem(cacheKey);
+            clearClientRatingCache();
           }
         } catch (saveErr) {
           console.warn("Rating Engine cache save error:", saveErr);
         }
       }
-      applyPayload(data);
+      if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
+        applyPayload(data);
+      }
     } catch (err) {
-      console.error("Error loading races:", err);
-      if (!hasCachedData) {
-        setError(err.message || "Failed to load races");
+      if (silent) {
+        console.warn("Silent race auto-check skipped:", err?.message || err);
+      } else {
+        console.error("Error loading races:", err);
+        if (!hasCachedData) {
+          setError(
+            err?.name === "AbortError"
+              ? "Timed out checking current race files. Please refresh to try again."
+              : err.message || "Failed to load races"
+          );
+        }
       }
     } finally {
-      setLoading(false);
+      clearTimeout(timeoutId);
+      isFetchingRacesRef.current = false;
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
+
+  const loadRacesRef = useRef(loadRaces);
+  loadRacesRef.current = loadRaces;
 
   useEffect(() => {
     loadRaces();
   }, [venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter]);
+
+  // Silent background check ONLY while no races are present (stops automatically once races load)
+  useEffect(() => {
+    if (loading || error || races.length > 0) return;
+
+    const POLL_INTERVAL_MS = 15000;
+    const runSilentCheck = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      loadRacesRef.current(true, { silent: true });
+    };
+
+    const intervalId = setInterval(runSilentCheck, POLL_INTERVAL_MS);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        runSilentCheck();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [loading, error, races.length]);
 
   // Selected race object
   const currentRace = useMemo(() => {
@@ -1209,8 +1264,8 @@ function RatingEngineContent() {
                         </div>
                       </td>
                       {/* Justification */}
-                      <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={workingDecisions[h.id]?.overrideReason || h.overrideReason || h.reasonsExplanation}>
-                        {workingDecisions[h.id]?.overrideReason || h.overrideReason || h.reasonsExplanation || "—"}
+                      <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={h.reasonsExplanation || "—"}>
+                        {h.reasonsExplanation || "—"}
                       </td>
                       {/* Report Remarks */}
                       <td className="px-3 py-3 text-xs whitespace-nowrap">
@@ -1337,13 +1392,14 @@ function RatingEngineContent() {
               <p className="text-sm font-medium text-slate-800 leading-relaxed">
                 {primaryReasonText}
               </p>
-              {activeHorse.overridden && activeHorse.overrideReason && (
+              {((workingDecisions[activeHorse.id]?.overridden || activeHorse.overridden) &&
+                (workingDecisions[activeHorse.id]?.overrideReason || activeHorse.overrideReason)) && (
                 <div className="mt-3 pt-3 border-t border-blue-200/60 text-xs flex items-start gap-2">
-                  <span className="font-bold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded">
-                    Handicapper Override:
+                  <span className="font-bold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">
+                    Handicapper Override Justification:
                   </span>
                   <span className="text-slate-700 font-medium italic">
-                    &ldquo;{activeHorse.overrideReason}&rdquo;
+                    &ldquo;{workingDecisions[activeHorse.id]?.overrideReason || activeHorse.overrideReason}&rdquo;
                   </span>
                 </div>
               )}

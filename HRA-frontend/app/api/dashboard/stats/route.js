@@ -20,6 +20,7 @@ export async function GET(request) {
     const openCountBeforeSync = await db.race.count({ where: { status: "OPEN" } });
     const syncRes = await syncPendingBackendToDb(session?.id ?? null, {
       forceFetch: openCountBeforeSync === 0,
+      checkCurrentRaceOnly: openCountBeforeSync === 0,
     });
     if (syncRes?.hasNewStorageData || openCountBeforeSync === 0) {
       const openUnratedCount = await db.race.count({
@@ -140,7 +141,7 @@ export async function GET(request) {
           at: a.at.toISOString(),
           horse: a.entityId,
           userName: a.user?.name || "Handicapper",
-          reason: a.reason || "Manual steward discretion",
+          reason: a.reason || "Manual handicapper discretion",
           beforeRating: before.currentRating ?? null,
           finalRating: after.finalRating ?? null,
           finalChange: after.finalChange ?? null,
@@ -154,10 +155,12 @@ export async function GET(request) {
             fetch(`${getPythonApiUrl()}/api/accuracy`, {
               headers: getPythonHeaders(),
               cache: "no-store",
+              signal: AbortSignal.timeout(10000),
             }),
             fetch(`${getPythonApiUrl()}/api/model-info`, {
               headers: getPythonHeaders(),
               cache: "no-store",
+              signal: AbortSignal.timeout(10000),
             }).catch(() => null),
           ]);
           const infoJson = infoRes && infoRes.ok ? await infoRes.json().catch(() => null) : null;

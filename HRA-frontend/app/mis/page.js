@@ -180,15 +180,19 @@ function MisContent() {
     }
 
     try {
-      const res = await fetch(`/api/mis?${params.toString()}`);
+      const res = await fetch(`/api/mis?${params.toString()}`, { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to fetch MIS records");
 
       const data = await res.json();
 
-      // Save to sessionStorage cache
+      // Save to sessionStorage cache (or clear when empty)
       if (typeof window !== "undefined") {
         try {
-          sessionStorage.setItem(cacheKey, JSON.stringify({ data, timestamp: Date.now() }));
+          if (Array.isArray(data.rows) && data.rows.length > 0) {
+            sessionStorage.setItem(cacheKey, JSON.stringify({ data, timestamp: Date.now() }));
+          } else {
+            sessionStorage.removeItem(cacheKey);
+          }
         } catch (saveErr) {
           console.warn("MIS session cache save error:", saveErr);
         }
