@@ -121,8 +121,36 @@ export async function rateMeeting(tx = null, userId = null) {
     }
   }
 
-  let ratings = [];
+  const raceDates = Array.from(
+    new Set(
+      openRaces
+        .map((r) => (r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null))
+        .filter(Boolean)
+    )
+  ).sort();
+
   const pythonApiUrl = getPythonApiUrl();
+  if (raceDates.length > 0) {
+    try {
+      const appendRes = await fetch(`${pythonApiUrl}/api/append-day-reports`, {
+        method: "POST",
+        headers: getPythonHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ race_dates: raceDates }),
+      });
+      if (appendRes.ok) {
+        const appendData = await appendRes.json().catch(() => ({}));
+        if (Array.isArray(appendData.warnings) && appendData.warnings.length > 0) {
+          console.warn("[RATE] Pre-rating report append warnings:", appendData.warnings);
+        }
+      } else {
+        console.warn(`[RATE] Python backend /api/append-day-reports returned status: ${appendRes.status}`);
+      }
+    } catch (appendErr) {
+      console.warn(`[RATE] Could not reach /api/append-day-reports at ${pythonApiUrl}:`, appendErr.message);
+    }
+  }
+
+  let ratings = [];
   try {
     const response = await fetch(`${pythonApiUrl}/api/predict-meeting`, {
       method: "POST",

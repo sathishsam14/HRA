@@ -1312,18 +1312,19 @@ def _move_staged_incoming_report_to_processed(
             rec["merged_at"] = datetime.now().isoformat()
 
 
-def finalize_day_reports_in_master(
+def _merge_day_reports_into_master(
     race_date_str: str,
+    append_missing_no_report: bool,
     on_reports_updated: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """
-    When ALL races of a race day are confirmed:
-      For each of the four report types (starter, vet, incident, stewards):
-        - If master already contains race_date -> skip & record Admin warning
-        - Else if a staged report was supplied -> append its blocks at END in exact mine_reports format,
-          push updated master via storage.update(), and move incoming file to processed/
-        - Else -> append a day heading line + "No report uploaded on this date" at END
-      Never rewrites earlier content (SHA-256 verified before and after save).
+    Merges reports for a single race date into master/<type>.docx under full lock,
+    backup, duplicate-date check, XML pre/post SHA-256 verification, atomic replace,
+    storage.update(), staged cleanup, and incoming -> processed/ archival.
+      - append_missing_no_report=False: appends every PRESENT (staged) report type before
+        rating; leaves missing types untouched and silent.
+      - append_missing_no_report=True: finalizes the date after all races are confirmed,
+        writing the bold day heading + no-report line only for types still missing.
     """
     dt = pd.to_datetime(race_date_str, format="%d/%m/%Y", errors="coerce")
     if pd.isna(dt):
@@ -1364,6 +1365,15 @@ def finalize_day_reports_in_master(
                     master_path = _local_master_report_path(src)
                     staged_path = os.path.join(staged_rep_dir, iso_date, f"{src}.docx")
                     has_staged = os.path.isfile(staged_path)
+
+                    # Pre-rating mode: skip missing types silently without creating/touching master
+                    if not append_missing_no_report and not has_staged:
+                        results.append({
+                            "source": src,
+                            "fileType": ft_label,
+                            "action": "skipped_missing_report",
+                        })
+                        continue
 
                     # Ensure master exists locally before checking/appending
                     if not os.path.isfile(master_path):
@@ -1420,22 +1430,28 @@ def finalize_day_reports_in_master(
 
                     existing_dates = set(extract_report_structure(master_path)[0])
                     if iso_date in existing_dates:
-                        warn_msg = (
-                            f"Skipped {ft_label} master append: date {iso_date} already exists in master/{canon_name}."
-                        )
-                        warnings.append(warn_msg)
                         if has_staged:
+                            warn_msg = (
+                                f"Skipped {ft_label} master append: date {iso_date} already exists in master/{canon_name}."
+                            )
+                            warnings.append(warn_msg)
                             try:
                                 os.remove(staged_path)
                             except OSError:
                                 pass
                             _move_staged_incoming_report_to_processed(st, ingested_index, src, iso_date, staged_path)
-                        results.append({
-                            "source": src,
-                            "fileType": ft_label,
-                            "action": "skipped_existing_date",
-                            "warning": warn_msg,
-                        })
+                            results.append({
+                                "source": src,
+                                "fileType": ft_label,
+                                "action": "skipped_existing_date",
+                                "warning": warn_msg,
+                            })
+                        else:
+                            results.append({
+                                "source": src,
+                                "fileType": ft_label,
+                                "action": "already_in_master",
+                            })
                         continue
 
                     master_doc = docx.Document(master_path)
@@ -1537,3 +1553,34 @@ def finalize_day_reports_in_master(
                 }
             finally:
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+def append_day_reports_to_master(
+    race_date_str: str,
+    on_reports_updated: Optional[Callable[[], None]] = None,
+) -> Dict[str, Any]:
+    """
+    Before rating runs for a race day: appends every PRESENT (staged) report type
+    for race_date_str to its master/<type>.docx, leaving missing types untouched.
+    """
+    return _merge_day_reports_into_master(
+        race_date_str,
+        append_missing_no_report=False,
+        on_reports_updated=on_reports_updated,
+    )
+
+
+def finalize_day_reports_in_master(
+    race_date_str: str,
+    on_reports_updated: Optional[Callable[[], None]] = None,
+) -> Dict[str, Any]:
+    """
+    When ALL races of a race day are confirmed:
+      Appends any still-present staged reports and writes the day heading +
+      no-report line for types still missing for race_date_str.
+    """
+    return _merge_day_reports_into_master(
+        race_date_str,
+        append_missing_no_report=True,
+        on_reports_updated=on_reports_updated,
+    )

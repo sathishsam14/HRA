@@ -1042,15 +1042,6 @@ function RatingEngineContent() {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            {currentHorses.filter((h) => h.ratingDiffersFromMaster).length > 0 && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                <span>
-                  {currentHorses.filter((h) => h.ratingDiffersFromMaster).length} rating
-                  {currentHorses.filter((h) => h.ratingDiffersFromMaster).length > 1 ? "s" : ""} differ from master data
-                </span>
-              </span>
-            )}
             {currentHorses.length === 0 ? (
               <button
                 type="button"
@@ -1194,19 +1185,9 @@ function RatingEngineContent() {
                         {h.placing ?? "—"}
                       </td>
                       <td className="px-4 py-3 text-sm font-semibold text-slate-900 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={isSelected ? "text-[#2563EB]" : ""}>
-                            {h.horseName}
-                          </span>
-                          {h.ratingDiffersFromMaster && (
-                            <span
-                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
-                              title={`Current race file rating (${h.raceCurrat ?? h.currentRating}) differs from Master Data rating (${h.masterRating})`}
-                            >
-                              Rating differs from master data
-                            </span>
-                          )}
-                        </div>
+                        <span className={isSelected ? "text-[#2563EB]" : ""}>
+                          {h.horseName}
+                        </span>
                       </td>
                       <td className="px-3 py-3 text-xs font-medium text-slate-700 whitespace-nowrap">
                         <span
