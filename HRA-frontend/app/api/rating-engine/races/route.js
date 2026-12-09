@@ -264,8 +264,6 @@ export async function GET(request) {
 
           const raceCurrat = raceExtra?.currat != null ? Number(raceExtra.currat) : null;
           const masterRating = horse.currentRating != null ? Number(horse.currentRating) : null;
-          const ratingDiffersFromMaster =
-            masterRating != null && raceCurrat != null && masterRating !== raceCurrat;
 
           const startRating =
             raceCurrat ??
@@ -300,9 +298,6 @@ export async function GET(request) {
             layoffDays: pyHistory?.layoff_days ?? null,
             currentRating: startRating,
             startRating: startRating,
-            raceCurrat,
-            masterRating,
-            ratingDiffersFromMaster,
             placing: entry.placing ?? null,
             timing: entry.timing || "—",
             verdict: entry.verdict || "—",

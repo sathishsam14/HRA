@@ -61,6 +61,7 @@ from ingestion import (
     _master_reports_dir,
     _staged_reports_dir,
     ack_pending_db_sync,
+    append_day_reports_to_master,
     extract_report_structure,
     finalize_day_reports_in_master,
     get_date_report_availability,
@@ -1129,6 +1130,56 @@ def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
                 }
             finally:
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+class AppendDayReportsPayload(BaseModel):
+    race_date: Optional[str] = None
+    race_dates: Optional[List[str]] = None
+
+
+@app.post("/api/append-day-reports")
+def append_day_reports(payload: AppendDayReportsPayload):
+    """
+    Appends every PRESENT (staged) report type for the given race date(s) to
+    master/<type>.docx before rating runs. Missing types get no line here.
+    """
+    dates: List[str] = []
+    if payload.race_dates:
+        dates.extend(str(d).strip() for d in payload.race_dates if str(d).strip())
+    if payload.race_date and str(payload.race_date).strip():
+        dates.append(str(payload.race_date).strip())
+    unique_dates = list(dict.fromkeys(dates))
+    if not unique_dates:
+        return {"success": True, "race_dates": [], "modified": False, "warnings": [], "results": []}
+
+    try:
+        try:
+            _run_storage_fetch(trigger_rebuild=False)
+        except Exception as fetch_exc:
+            print(f"⚠️ [REPORTS] Pre-append storage fetch warning: {fetch_exc}")
+        all_results = []
+        all_warnings: List[str] = []
+        modified_any = False
+        for rd in sorted(unique_dates):
+            res = append_day_reports_to_master(
+                rd,
+                on_reports_updated=_on_storage_reports_updated,
+            )
+            if res.get("modified"):
+                modified_any = True
+            all_warnings.extend(res.get("warnings") or [])
+            all_results.append(res)
+        return {
+            "success": True,
+            "race_dates": sorted(unique_dates),
+            "modified": modified_any,
+            "warnings": list(dict.fromkeys(all_warnings)),
+            "results": all_results,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Master report pre-rating append failed: {exc}")
 
 
 class FinalizeDayReportsPayload(BaseModel):
