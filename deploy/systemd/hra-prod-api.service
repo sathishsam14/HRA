@@ -1,0 +1,23 @@
+[Unit]
+Description=HRA Python ML & Storage API (PROD)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hra
+Group=hra
+WorkingDirectory=/opt/hra/prod/HRA-backend
+EnvironmentFile=/etc/hra/prod.backend.env
+ExecStart=/opt/hra/prod/HRA-backend/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hra-prod-api
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=HRA Python ML & Storage API (UAT)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hra
+Group=hra
+WorkingDirectory=/opt/hra/uat/HRA-backend
+EnvironmentFile=/etc/hra/uat.backend.env
+ExecStart=/opt/hra/uat/HRA-backend/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8001 --workers 1
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hra-uat-api
+
+[Install]
+WantedBy=multi-user.target

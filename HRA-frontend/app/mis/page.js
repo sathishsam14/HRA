@@ -3,6 +3,10 @@
 import React, { Suspense, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/lib/AuthContext";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import FilterSelect from "@/components/FilterSelect";
+import { buildUserCacheKey, getCachedEntry, setCachedEntry, removeCachedEntry } from "@/lib/clientCache";
 import {
   Search,
   RotateCcw,
@@ -38,6 +42,7 @@ function getOrdinal(n) {
 }
 
 function MisContent() {
+  const { user } = useAuth();
   // Filter form state (draft inputs)
   const [filterVenue, setFilterVenue] = useState("");
   const [filterDate, setFilterDate] = useState("");
@@ -99,8 +104,12 @@ function MisContent() {
   const [totalPages, setTotalPages] = useState(1);
 
   // Data rows and loading state
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const defaultMisKey = buildUserCacheKey(user, "mis", "page=1&pageSize=25");
+  const initialMisCached = getCachedEntry(defaultMisKey);
+  const [rows, setRows] = useState(initialMisCached?.data?.rows || []);
+  const [loading, setLoading] = useState(!(initialMisCached?.data && Array.isArray(initialMisCached.data.rows)));
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(initialMisCached?.updatedAt ?? null);
   const [syncError, setSyncError] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [selectedRowId, setSelectedRowId] = useState(null);
@@ -210,41 +219,39 @@ function MisContent() {
     if (appliedFilters.category) params.set("category", appliedFilters.category);
     if (appliedFilters.horseName) params.set("horseName", appliedFilters.horseName);
 
-    const cacheKey = `hra_cache_mis_${params.toString()}`;
+    const cacheKey = buildUserCacheKey(user, "mis", params.toString());
+    if (!cacheKey) return;
 
-    // 1. Check client session cache first
+    // 1. Check shared SWR client cache first
     let hasCachedData = false;
-    if (!forceRefresh && retryAttempt === 0 && typeof window !== "undefined") {
-      try {
-        const cachedRaw = sessionStorage.getItem(cacheKey);
-        if (cachedRaw) {
-          const cached = JSON.parse(cachedRaw);
-          if (cached && cached.data && Array.isArray(cached.data.rows)) {
-            hasCachedData = true;
-            setRows(cached.data.rows);
-            setTotalCount(cached.data.pagination?.totalCount || 0);
-            setTotalPages(cached.data.pagination?.totalPages || 1);
-            if (cached.data.filters) {
-              setFilterOptions((prev) => ({
-                venues: cached.data.filters.venues || prev.venues,
-                dates: cached.data.filters.dates || prev.dates,
-                seasons: cached.data.filters.seasons || prev.seasons,
-                types: cached.data.filters.types || prev.types,
-                categories: cached.data.filters.categories || prev.categories,
-                categoriesByType: cached.data.filters.categoriesByType || prev.categoriesByType,
-              }));
-            }
-            setLoading(false);
-          }
+    if (!forceRefresh && retryAttempt === 0) {
+      const cached = getCachedEntry(cacheKey);
+      if (cached && cached.data && Array.isArray(cached.data.rows)) {
+        hasCachedData = true;
+        setRows(cached.data.rows);
+        setTotalCount(cached.data.pagination?.totalCount || 0);
+        setTotalPages(cached.data.pagination?.totalPages || 1);
+        if (cached.data.filters) {
+          setFilterOptions((prev) => ({
+            venues: cached.data.filters.venues || prev.venues,
+            dates: cached.data.filters.dates || prev.dates,
+            seasons: cached.data.filters.seasons || prev.seasons,
+            types: cached.data.filters.types || prev.types,
+            categories: cached.data.filters.categories || prev.categories,
+            categoriesByType: cached.data.filters.categoriesByType || prev.categoriesByType,
+          }));
         }
-      } catch (cacheErr) {
-        console.warn("MIS session cache read error:", cacheErr);
+        setLastUpdatedAt(cached.updatedAt);
+        setLoading(false);
+        setRefreshing(true);
       }
     }
 
-    // 2. Fetch fresh data from DB (in background if cache hit, or with spinner if cold start / force refresh)
-    if (!hasCachedData || forceRefresh) {
+    // 2. Fetch fresh data from DB (in background if cache hit, or with top progress + skeletons if cold start)
+    if (!hasCachedData && (forceRefresh ? rows.length === 0 : true)) {
       setLoading(true);
+    } else if (hasCachedData || forceRefresh) {
+      setRefreshing(true);
     }
     setSyncError(null);
 
@@ -265,17 +272,12 @@ function MisContent() {
 
       const data = await res.json();
 
-      // Save to sessionStorage cache (or clear when empty)
-      if (typeof window !== "undefined") {
-        try {
-          if (Array.isArray(data.rows) && data.rows.length > 0 && !data.backendSyncing) {
-            sessionStorage.setItem(cacheKey, JSON.stringify({ data, timestamp: Date.now() }));
-          } else {
-            sessionStorage.removeItem(cacheKey);
-          }
-        } catch (saveErr) {
-          console.warn("MIS session cache save error:", saveErr);
-        }
+      // Save to shared SWR cache (or clear when empty)
+      if (Array.isArray(data.rows) && data.rows.length > 0 && !data.backendSyncing) {
+        const ts = setCachedEntry(cacheKey, data);
+        setLastUpdatedAt(ts);
+      } else {
+        removeCachedEntry(cacheKey);
       }
 
       setRows(data.rows || []);
@@ -314,9 +316,10 @@ function MisContent() {
     } finally {
       if (!scheduledRetry) {
         setLoading(false);
+        setRefreshing(false);
       }
     }
-  }, [appliedFilters, currentPage, rowsPerPage]);
+  }, [user, appliedFilters, currentPage, rowsPerPage]);
 
   useEffect(() => {
     fetchMisData();
@@ -437,8 +440,9 @@ function MisContent() {
         </p>
       </div>
 
-      {/* 1. Filter Card with Venue, Race Date, Season, Type, Category, Horse Name & Export Buttons */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6 print:hidden">
+      {/* 1. Filter Card + Stat Cards + MIS Table Card (sticky boundary stops when table exits) */}
+      <div className="space-y-6">
+      <div className="sticky -top-3 md:-top-5 z-20 before:content-[''] before:absolute before:-top-[13px] before:-inset-x-[1px] before:h-[13px] before:bg-[#F8FAFC] before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6 print:hidden">
         <form onSubmit={handleSearch}>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 items-end">
             {/* Filter 1: Venue */}
@@ -446,18 +450,17 @@ function MisContent() {
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
                 Venue
               </label>
-              <select
+              <FilterSelect
                 value={filterVenue}
-                onChange={(e) => setFilterVenue(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              >
-                <option value="">All Venues</option>
-                {filterOptions.venues.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+                onChange={setFilterVenue}
+                ariaLabel="Venue"
+                wrapperClassName="w-full"
+                buttonClassName="w-full h-10 px-3"
+                options={[
+                  { value: "", label: "All Venues" },
+                  ...filterOptions.venues.map((v) => ({ value: v, label: v })),
+                ]}
+              />
             </div>
 
             {/* Filter 2: Race date */}
@@ -465,18 +468,17 @@ function MisContent() {
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
                 Race Date
               </label>
-              <select
+              <FilterSelect
                 value={filterDate}
-                onChange={(e) => setFilterDate(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              >
-                <option value="">All Dates</option>
-                {filterOptions.dates.map((d) => (
-                  <option key={d} value={d}>
-                    {formatDisplayDate(d)}
-                  </option>
-                ))}
-              </select>
+                onChange={setFilterDate}
+                ariaLabel="Race Date"
+                wrapperClassName="w-full"
+                buttonClassName="w-full h-10 px-3"
+                options={[
+                  { value: "", label: "All Dates" },
+                  ...filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) })),
+                ]}
+              />
             </div>
 
             {/* Filter 3: Race season */}
@@ -484,18 +486,17 @@ function MisContent() {
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
                 Race Season
               </label>
-              <select
+              <FilterSelect
                 value={filterSeason}
-                onChange={(e) => setFilterSeason(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              >
-                <option value="">All Seasons</option>
-                {filterOptions.seasons.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+                onChange={setFilterSeason}
+                ariaLabel="Race Season"
+                wrapperClassName="w-full"
+                buttonClassName="w-full h-10 px-3"
+                options={[
+                  { value: "", label: "All Seasons" },
+                  ...filterOptions.seasons.map((s) => ({ value: s, label: s })),
+                ]}
+              />
             </div>
 
             {/* Filter 4: Race type */}
@@ -503,18 +504,17 @@ function MisContent() {
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
                 Race Type
               </label>
-              <select
+              <FilterSelect
                 value={filterType}
-                onChange={(e) => handleTypeChange(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              >
-                <option value="">All Types</option>
-                {filterOptions.types.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+                onChange={handleTypeChange}
+                ariaLabel="Race Type"
+                wrapperClassName="w-full"
+                buttonClassName="w-full h-10 px-3"
+                options={[
+                  { value: "", label: "All Types" },
+                  ...filterOptions.types.map((t) => ({ value: t, label: t })),
+                ]}
+              />
             </div>
 
             {/* Filter 5: Race category (filtered dynamically by selected Race Type) */}
@@ -522,18 +522,17 @@ function MisContent() {
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
                 Race Category
               </label>
-              <select
+              <FilterSelect
                 value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              >
-                <option value="">All Categories</option>
-                {availableCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                onChange={setFilterCategory}
+                ariaLabel="Race Category"
+                wrapperClassName="w-full"
+                buttonClassName="w-full h-10 px-3"
+                options={[
+                  { value: "", label: "All Categories" },
+                  ...availableCategories.map((c) => ({ value: c, label: c })),
+                ]}
+              />
             </div>
 
             {/* Filter 6: Horse Name */}
@@ -570,23 +569,6 @@ function MisContent() {
             </div>
           </div>
         </form>
-
-        {/* Export Buttons */}
-        <div className="flex items-center gap-3 mt-4 pt-4 border-t border-[#EEF2F6]">
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            disabled={exporting || rows.length === 0}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {exporting ? (
-              <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
-            ) : (
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            )}
-            <span>Export Excel</span>
-          </button>
-        </div>
       </div>
 
       {/* 2. Four Stat Cards */}
@@ -640,18 +622,38 @@ function MisContent() {
               Comprehensive audit trail of historical runs, reports, handicapper adjustments, and ratified decisions.
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-slate-100 border border-slate-200 text-xs font-medium text-slate-600">
-            <span className="w-2 h-2 rounded-sm bg-[#12306B]" />
-            30 Statutory Columns
-          </span>
+          <div className="flex items-center gap-3">
+            {refreshing && lastUpdatedAt && (
+              <TableUpdatedBadge refreshing={refreshing} updatedAt={lastUpdatedAt} />
+            )}
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              disabled={exporting || rows.length === 0}
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {exporting ? (
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              )}
+              <span>Export Excel</span>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Table Container */}
-        <div className="overflow-x-auto max-h-[640px] relative">
-          <table className="w-full text-left text-xs border-collapse">
-            {/* Grouped Header Band */}
-            <thead className="sticky top-0 z-20 bg-[#F1F5F9] text-[#475569] font-medium border-b border-[#E2E8F0]">
-              <tr className="border-b border-slate-300 text-[11px] font-bold uppercase tracking-wider text-slate-700 bg-slate-200/70">
+        <div className="relative z-0" style={{ "--hra-table-row-h": "48px" }}>
+          <TableProgressBar active={loading || refreshing} />
+          <div
+            className={`hra-table-scroll-grouped relative ${
+              !loading && !syncError && rows.length >= 5 ? "hra-table-scroll-5rows-grouped" : ""
+            }`}
+          >
+            <table className="w-full text-left text-xs border-collapse">
+              {/* Grouped Header Band */}
+              <thead className="sticky top-0 z-20 bg-[#F1F5F9] text-[#475569] font-medium border-b border-[#E2E8F0]">
+                <tr className="h-[28px] border-b border-slate-300 text-[11px] font-bold uppercase tracking-wider text-slate-700 bg-slate-200">
                 <th colSpan={8} className="px-4 py-1.5 border-r border-slate-300">
                   RACE SPECIFICATIONS (COLS 1–8)
                 </th>
@@ -666,7 +668,7 @@ function MisContent() {
                 </th>
               </tr>
               {/* Individual 30 Column Names */}
-              <tr className="h-[44px]">
+              <tr className="h-[var(--hra-table-header-h)]">
                 {/* 1. Venue */}
                 <th className="sticky left-0 z-30 bg-[#F1F5F9] px-3.5 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[70px] shadow-[1px_0_0_#CBD5E1]">
                   VENUE
@@ -791,14 +793,10 @@ function MisContent() {
             </thead>
             <tbody className="divide-y divide-[#EEF2F6]">
               {loading ? (
-                <tr>
-                  <td colSpan={30} className="px-6 py-12 text-center text-xs text-slate-500">
-                    <div className="flex items-center justify-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
-                      <span>Loading MIS records from storage &amp; server...</span>
-                    </div>
-                  </td>
-                </tr>
+                <TableLoadingRows
+                  colSpan={30}
+                  rows={3}
+                />
               ) : syncError ? (
                 <tr>
                   <td colSpan={30} className="px-6 py-12 text-center text-slate-500">
@@ -833,7 +831,7 @@ function MisContent() {
                     <tr
                       key={h.id}
                       onClick={() => setSelectedRowId(h.id)}
-                      className={`h-[48px] cursor-pointer transition-colors align-top ${
+                      className={`h-[var(--hra-table-row-h)] cursor-pointer transition-colors align-top ${
                         isSelected
                           ? "bg-[#EFF6FF] font-medium"
                           : "hover:bg-[#F8FAFC]"
@@ -1014,6 +1012,13 @@ function MisContent() {
             </tbody>
           </table>
         </div>
+        {loading && (
+          <TableLoadingOverlay
+            message="Loading MIS records from storage & server..."
+            topOffset="var(--hra-table-grouped-header-h)"
+          />
+        )}
+        </div>
 
         {/* Server-side Pagination Bar */}
         <div className="px-6 py-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
@@ -1094,6 +1099,7 @@ function MisContent() {
             </div>
           </div>
         </div>
+      </div>
       </div>
 
       {/* 4. Reason Explanation & Performance Card for Selected Row */}

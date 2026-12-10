@@ -11,10 +11,12 @@ import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { rateMeeting } from "@/lib/rate";
 import { invalidateServerCache } from "@/lib/serverCache.js";
+import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "@/lib/auditLog";
 
 export async function POST(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.GENERATE_RATINGS, session);
 
     const body = await request.json().catch(() => ({}));
@@ -74,9 +76,21 @@ export async function POST(request) {
     });
   } catch (error) {
     console.error("Re-rate error:", error);
+    const status = error.status || 500;
+    if (status >= 500 || !error.status) {
+      const safeErr = sanitizeAuditErrorMessage(error);
+      await safeWriteAuditLog({
+        userId: typeof session?.id === "number" ? session.id : null,
+        action: AUDIT_ACTIONS.ERROR,
+        entity: "Race",
+        entityId: "re-rate",
+        reason: safeErr,
+        after: { scope: "Rating generation failure", message: safeErr },
+      });
+    }
     return NextResponse.json(
       { error: error.message || "Failed to trigger auto-rating" },
-      { status: error.status || 500 }
+      { status }
     );
   }
 }

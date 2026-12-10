@@ -1,0 +1,23 @@
+[Unit]
+Description=HRA Next.js Web Frontend (PROD)
+After=network.target postgresql.service hra-prod-api.service
+Wants=hra-prod-api.service
+
+[Service]
+Type=simple
+User=hra
+Group=hra
+WorkingDirectory=/opt/hra/prod/HRA-frontend
+EnvironmentFile=/etc/hra/prod.frontend.env
+ExecStart=/opt/hra/prod/HRA-frontend/node_modules/.bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hra-prod-web
+
+[Install]
+WantedBy=multi-user.target

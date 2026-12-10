@@ -5,6 +5,14 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
+import {
+  AUDIT_ACTIONS,
+  EXCLUDED_AUDIT_ACTIONS,
+  ADMIN_ERROR_ACTIONS,
+  ACTION_FILTER_OPTIONS,
+  summarizeAuditRow,
+  sanitizeAuditJson,
+} from "@/lib/auditLog";
 
 function formatIST(dateObj) {
   if (!dateObj) return "—";
@@ -31,12 +39,26 @@ function formatDateOnly(dateObj) {
   return d.toISOString().slice(0, 10);
 }
 
+function parseIstDateBoundary(dateStr, isEnd = false) {
+  if (!dateStr) return null;
+  const trimmed = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const d = new Date(`${trimmed}T${isEnd ? "23:59:59.999" : "00:00:00.000"}+05:30`);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(trimmed);
+  return isNaN(d.getTime()) ? null : d;
+}
+
 export async function GET(request) {
   try {
     const session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_AUDIT, session);
 
+    const isAdmin = session?.role === "ADMIN";
     const { searchParams } = new URL(request.url);
+    const rawTab = searchParams.get("tab");
+    const rawAction = searchParams.get("action");
     const startDate = searchParams.get("startDate");
     const endDate = searchParams.get("endDate");
     const userId = searchParams.get("userId");
@@ -44,52 +66,103 @@ export async function GET(request) {
     const raceNo = searchParams.get("raceNo");
     const horseName = searchParams.get("horseName");
     const distance = searchParams.get("distance");
+    const search = searchParams.get("search");
 
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize") || "20", 10)));
+    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize") || "20", 10) || 20));
     const skip = (page - 1) * pageSize;
 
-    // 1. Build where clause (Audit log only tracks OVERRIDE actions made by handicappers)
+    // Enforce server-side RBAC: Handicapper and Manager can ONLY access OVERRIDE events.
+    if (!isAdmin) {
+      const normalizedTab = rawTab ? rawTab.trim().toLowerCase() : null;
+      const normalizedAction = rawAction ? rawAction.trim().toUpperCase() : null;
+      if (
+        (normalizedTab && normalizedTab !== "overrides") ||
+        (normalizedAction && normalizedAction !== "ALL" && normalizedAction !== AUDIT_ACTIONS.OVERRIDE)
+      ) {
+        return NextResponse.json(
+          { error: "Forbidden: Full Audit Trail is restricted to Administrators" },
+          { status: 403 }
+        );
+      }
+    }
+
+    const effectiveTab = isAdmin
+      ? ["all", "overrides", "errors"].includes(String(rawTab || "all").toLowerCase())
+        ? String(rawTab || "all").toLowerCase()
+        : "all"
+      : "overrides";
+
+    const normalizedAction = rawAction ? rawAction.trim().toUpperCase() : "ALL";
+
+    // Build base Prisma where clause, always excluding internal technical records (RACE_EXTRAS)
     const where = {
-      action: "OVERRIDE",
+      AND: [{ action: { notIn: EXCLUDED_AUDIT_ACTIONS } }],
     };
 
-    // Date range filter (compare log.at or override date)
-    if (startDate || endDate) {
-      where.at = {};
-      if (startDate) {
-        const s = new Date(`${startDate}T00:00:00`);
-        if (!isNaN(s.getTime())) where.at.gte = s;
+    if (!isAdmin || effectiveTab === "overrides") {
+      if (normalizedAction && normalizedAction !== "ALL" && normalizedAction !== AUDIT_ACTIONS.OVERRIDE) {
+        where.AND.push({ action: "__NO_MATCH__" });
+      } else {
+        where.AND.push({ action: AUDIT_ACTIONS.OVERRIDE });
       }
-      if (endDate) {
-        const e = new Date(`${endDate}T23:59:59.999`);
-        if (!isNaN(e.getTime())) where.at.lte = e;
+    } else if (effectiveTab === "errors") {
+      if (normalizedAction && normalizedAction !== "ALL") {
+        if (ADMIN_ERROR_ACTIONS.includes(normalizedAction)) {
+          where.AND.push({ action: normalizedAction });
+        } else {
+          where.AND.push({ action: "__NO_MATCH__" });
+        }
+      } else {
+        where.AND.push({ action: { in: ADMIN_ERROR_ACTIONS } });
+      }
+    } else if (normalizedAction && normalizedAction !== "ALL") {
+      if (EXCLUDED_AUDIT_ACTIONS.includes(normalizedAction)) {
+        where.AND.push({ action: "__NO_MATCH__" });
+      } else if (normalizedAction === AUDIT_ACTIONS.LOGIN) {
+        where.AND.push({ action: { in: [AUDIT_ACTIONS.LOGIN, "LOGIN_SUCCESS"] } });
+      } else {
+        where.AND.push({ action: normalizedAction });
+      }
+    }
+
+    // Date range filter (in IST)
+    if (startDate || endDate) {
+      const atFilter = {};
+      const s = parseIstDateBoundary(startDate, false);
+      const e = parseIstDateBoundary(endDate, true);
+      if (s) atFilter.gte = s;
+      if (e) atFilter.lte = e;
+      if (Object.keys(atFilter).length > 0) {
+        where.AND.push({ at: atFilter });
       }
     }
 
     // User filter
     if (userId && userId !== "ALL") {
       const parsedId = parseInt(userId, 10);
-      if (!isNaN(parsedId)) where.userId = parsedId;
+      if (!isNaN(parsedId)) {
+        where.AND.push({ userId: parsedId });
+      }
     }
 
-    // 2. Fetch distinct users, race distances, and matching logs
-    const [allUsers, allRaces, allMatchingLogs] = await Promise.all([
+    const targetRaceNo = raceNo || race;
+    const parsedRNo = targetRaceNo && targetRaceNo !== "ALL" ? parseInt(targetRaceNo, 10) : null;
+    const parsedDist = distance && distance !== "ALL" ? parseInt(distance, 10) : null;
+    const searchTerm = (search || horseName || "").trim().toLowerCase();
+    const needsInMemoryFilter = Boolean(
+      (parsedRNo && !isNaN(parsedRNo)) ||
+        (parsedDist && !isNaN(parsedDist)) ||
+        searchTerm
+    );
+
+    const [allUsers, allRaces] = await Promise.all([
       db.user.findMany({
         select: { id: true, name: true, role: true },
         orderBy: { name: "asc" },
       }),
       db.race.findMany({
         select: { raceDate: true, raceNo: true, distance: true },
-      }),
-      db.auditLog.findMany({
-        where,
-        orderBy: { at: "desc" }, // Newest first
-        include: {
-          user: {
-            select: { id: true, name: true, email: true, role: true },
-          },
-        },
       }),
     ]);
 
@@ -102,52 +175,98 @@ export async function GET(request) {
         raceDistanceMap.set(key, r.distance);
       }
     }
-    for (const log of allMatchingLogs) {
-      const d = log.after?.distance || log.before?.distance;
-      if (d != null && !isNaN(Number(d))) {
-        distanceSet.add(Number(d));
-      }
-    }
     const availableDistances = Array.from(distanceSet).sort((a, b) => a - b);
 
-    const targetRaceNo = raceNo || race;
-    const parsedRNo = targetRaceNo && targetRaceNo !== "ALL" ? parseInt(targetRaceNo, 10) : null;
-    const parsedDist = distance && distance !== "ALL" ? parseInt(distance, 10) : null;
-    const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
+    let totalCount = 0;
+    let logs = [];
 
-    const filteredLogs = allMatchingLogs.filter((log) => {
-      const after = log.after || {};
-      const before = log.before || {};
-      const rNo = after.raceNo ?? before.raceNo;
-      const rDateRaw = after.raceDate || before.raceDate;
-      const rDate = rDateRaw ? String(rDateRaw).slice(0, 10) : null;
+    if (!needsInMemoryFilter) {
+      const [dbTotal, dbPageLogs] = await Promise.all([
+        db.auditLog.count({ where }),
+        db.auditLog.findMany({
+          where,
+          orderBy: { at: "desc" },
+          skip,
+          take: pageSize,
+          include: {
+            user: {
+              select: { id: true, name: true, email: true, role: true },
+            },
+          },
+        }),
+      ]);
+      totalCount = dbTotal;
+      logs = dbPageLogs;
+    } else {
+      const allMatchingLogs = await db.auditLog.findMany({
+        where,
+        orderBy: { at: "desc" },
+        include: {
+          user: {
+            select: { id: true, name: true, email: true, role: true },
+          },
+        },
+      });
 
-      if (parsedRNo && !isNaN(parsedRNo) && Number(rNo) !== parsedRNo) {
-        return false;
-      }
+      const filteredLogs = allMatchingLogs.filter((log) => {
+        const after = log.after || {};
+        const before = log.before || {};
+        const rNo = after.raceNo ?? before.raceNo;
+        const rDateRaw = after.raceDate || before.raceDate;
+        const rDate = rDateRaw ? String(rDateRaw).slice(0, 10) : null;
 
-      if (parsedDist && !isNaN(parsedDist)) {
-        const dist = after.distance || before.distance || (rDate && rNo ? raceDistanceMap.get(`${rDate}_${rNo}`) : null);
-        if (Number(dist) !== parsedDist) return false;
-      }
-
-      if (searchHorse) {
-        const h1 = String(after.horseName || "").toLowerCase();
-        const h2 = String(before.horseName || "").toLowerCase();
-        const eId = String(log.entityId || "").toLowerCase();
-        const rsn = String(log.reason || "").toLowerCase();
-        if (!h1.includes(searchHorse) && !h2.includes(searchHorse) && !eId.includes(searchHorse) && !rsn.includes(searchHorse)) {
+        if (parsedRNo && !isNaN(parsedRNo) && Number(rNo) !== parsedRNo) {
           return false;
         }
-      }
 
-      return true;
-    });
+        if (parsedDist && !isNaN(parsedDist)) {
+          const dist =
+            after.distance ||
+            before.distance ||
+            (rDate && rNo ? raceDistanceMap.get(`${rDate}_${rNo}`) : null);
+          if (Number(dist) !== parsedDist) return false;
+        }
 
-    const totalCount = filteredLogs.length;
-    const logs = filteredLogs.slice(skip, skip + pageSize);
+        if (searchTerm) {
+          const summary = summarizeAuditRow(log);
+          const haystack = [
+            log.action,
+            summary.actionLabel,
+            summary.item,
+            summary.result,
+            summary.details,
+            log.entity,
+            log.entityId,
+            log.reason,
+            log.user?.name,
+            log.user?.email,
+            log.user?.role,
+            after.horseName,
+            before.horseName,
+            after.email,
+            after.fileName,
+            after.scope,
+            after.message,
+            after.failReason,
+            rNo != null ? `race ${rNo}` : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
 
-    // Lookup any horse names that aren't stored directly in the log JSON
+          if (!haystack.includes(searchTerm)) {
+            return false;
+          }
+        }
+
+        return true;
+      });
+
+      totalCount = filteredLogs.length;
+      logs = filteredLogs.slice(skip, skip + pageSize);
+    }
+
+    // Lookup any missing horse names for OVERRIDE rows
     const missingHorseEntityIds = Array.from(
       new Set(
         logs
@@ -169,7 +288,13 @@ export async function GET(request) {
     const legacyHorseIds = Array.from(
       new Set(
         logs
-          .filter((l) => l.entity === "Horse" && !l.before?.engineJustification && !(Array.isArray(l.before?.reasons) && l.before.reasons.length > 0))
+          .filter(
+            (l) =>
+              l.action === AUDIT_ACTIONS.OVERRIDE &&
+              l.entity === "Horse" &&
+              !l.before?.engineJustification &&
+              !(Array.isArray(l.before?.reasons) && l.before.reasons.length > 0)
+          )
           .map((l) => l.entityId)
           .filter(Boolean)
       )
@@ -204,29 +329,78 @@ export async function GET(request) {
       }
     }
 
-    // 3. Format rows: recommended change, final change, whether overridden, engine justification, override reason, user, date & time in IST
     const rows = logs.map((log) => {
-      const before = log.before || {};
-      const after = log.after || {};
+      const before = sanitizeAuditJson(log.before || {});
+      const after = sanitizeAuditJson(log.after || {});
+      const isDecision = log.action === AUDIT_ACTIONS.OVERRIDE || log.action === "DECISION_KEPT";
+      const summary = summarizeAuditRow(log, horseNameMap);
 
-      const isDecision = log.action === "OVERRIDE" || log.action === "DECISION_KEPT";
+      const userDisplayName =
+        log.user?.name ||
+        log.user?.email ||
+        after.email ||
+        (log.action === AUDIT_ACTIONS.LOGIN_FAILED ? log.entityId || "Anonymous" : "System Automated");
+      const userRoleDisplay =
+        log.user?.role ||
+        after.role ||
+        (log.action === AUDIT_ACTIONS.LOGIN_FAILED ? "Attempted" : "SYSTEM");
+
+      if (!isDecision) {
+        return {
+          id: log.id,
+          atUtc: log.at.toISOString(),
+          atIst: formatIST(log.at),
+          timestamp: log.at.toISOString(),
+          action: log.action,
+          actionLabel: summary.actionLabel,
+          result: summary.result,
+          item: summary.item,
+          details: summary.details,
+          entity: log.entity,
+          entityId: log.entityId,
+          userName: userDisplayName,
+          userRole: userRoleDisplay,
+          user: userDisplayName,
+          role: userRoleDisplay,
+          raceDate: after.raceDate || before.raceDate || null,
+          raceNo: after.raceNo ?? before.raceNo ?? null,
+          distance: after.distance ?? before.distance ?? null,
+          horseName: after.horseName || before.horseName || null,
+          recommendedRating: null,
+          finalRating: null,
+          change: null,
+          recommendedChange: "—",
+          finalChange: "—",
+          overridden: false,
+          engineJustification: "—",
+          reason: log.reason || "—",
+          patternDetails: null,
+          trace: null,
+          before,
+          after,
+        };
+      }
+
       const rawRecChange = before.recommendedChange !== undefined ? before.recommendedChange : null;
-      const rawFinalChange = after.finalChange !== undefined
-        ? after.finalChange
-        : (after.rating !== undefined && before.rating !== undefined ? after.rating - before.rating : null);
+      const rawFinalChange =
+        after.finalChange !== undefined
+          ? after.finalChange
+          : after.rating !== undefined && before.rating !== undefined
+          ? after.rating - before.rating
+          : null;
 
       const beforeRating = before.recommendedRating ?? before.rating ?? 50;
       const finalRatingVal = after.finalRating ?? after.rating ?? beforeRating;
-      const changeVal = rawFinalChange !== null
-        ? rawFinalChange
-        : (rawRecChange !== null ? rawRecChange : (finalRatingVal - beforeRating));
+      const changeVal =
+        rawFinalChange !== null
+          ? rawFinalChange
+          : rawRecChange !== null
+          ? rawRecChange
+          : finalRatingVal - beforeRating;
 
-      const isOverridden = isDecision
-        ? Boolean(after.overridden || log.action === "OVERRIDE")
-        : false;
+      const isOverridden = Boolean(after.overridden || log.action === AUDIT_ACTIONS.OVERRIDE);
       const reasonText = after.overrideReason || log.reason || "—";
 
-      // Horse & Race identification
       const entityHorseName =
         after.horseName ||
         before.horseName ||
@@ -254,7 +428,6 @@ export async function GET(request) {
           : null) ||
         null;
 
-      // 7 Assessment steps trace
       const trace = after.trace || {
         classification: after.classification || "Handicap",
         eligibility: after.eligibility || "5 runs, met",
@@ -271,10 +444,14 @@ export async function GET(request) {
         atIst: formatIST(log.at),
         timestamp: log.at.toISOString(),
         action: log.action,
+        actionLabel: summary.actionLabel,
+        result: summary.result,
+        item: summary.item,
+        details: summary.details,
         entity: log.entity,
         entityId: log.entityId,
-        userName: log.user?.name || log.user?.email || "System Automated",
-        userRole: log.user?.role || "—",
+        userName: userDisplayName,
+        userRole: userRoleDisplay,
         user: log.user?.name || log.user?.email || "Handicapper A",
         role: log.user?.role || "Handicapper",
         raceDate: entityRaceDate,
@@ -284,8 +461,16 @@ export async function GET(request) {
         recommendedRating: beforeRating,
         finalRating: finalRatingVal,
         change: changeVal,
-        recommendedChange: rawRecChange !== null ? (rawRecChange > 0 ? `+${rawRecChange}` : String(rawRecChange)) : "—",
-        finalChange: rawFinalChange !== null ? (rawFinalChange > 0 ? `+${rawFinalChange}` : String(rawFinalChange)) : (changeVal > 0 ? `+${changeVal}` : String(changeVal)),
+        recommendedChange:
+          rawRecChange !== null ? (rawRecChange > 0 ? `+${rawRecChange}` : String(rawRecChange)) : "—",
+        finalChange:
+          rawFinalChange !== null
+            ? rawFinalChange > 0
+              ? `+${rawFinalChange}`
+              : String(rawFinalChange)
+            : changeVal > 0
+            ? `+${changeVal}`
+            : String(changeVal),
         overridden: isOverridden,
         engineJustification,
         reason: reasonText,
@@ -297,10 +482,13 @@ export async function GET(request) {
     });
 
     return NextResponse.json({
+      viewMode: isAdmin ? "admin" : "overrides_only",
+      activeTab: effectiveTab,
       filters: {
         users: allUsers,
         availableDistances,
         availableRaceNos: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        actions: isAdmin ? ACTION_FILTER_OPTIONS : [{ value: AUDIT_ACTIONS.OVERRIDE, label: "Override" }],
       },
       rows,
       pagination: {
