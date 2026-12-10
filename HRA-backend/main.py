@@ -1100,17 +1100,24 @@ def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
                         "Master BSM verification aborted: earlier rows digest mismatch or unexpected row count."
                     )
 
-                # 4. Atomic swap local file, then push update to remote storage (never create on Drive)
-                os.replace(tmp_bsm, bsm_path)
+                # 4. Upload verified temp file to storage FIRST; only replace local file if upload succeeds
                 try:
                     st = get_storage()
                     remote_master = st.find_file(FOLDER_MASTER, "BSM.xlsx")
                     if remote_master is not None:
-                        st.update(f"{FOLDER_MASTER}/BSM.xlsx", bsm_path, file_id=remote_master.id)
+                        st.update(f"{FOLDER_MASTER}/BSM.xlsx", tmp_bsm, file_id=remote_master.id)
                     elif st.backend_name != "gdrive":
-                        st.update(f"{FOLDER_MASTER}/BSM.xlsx", bsm_path)
+                        st.update(f"{FOLDER_MASTER}/BSM.xlsx", tmp_bsm)
+                    else:
+                        raise FileNotFoundError(
+                            "Cannot update master/BSM.xlsx on Google Drive: target file does not exist."
+                        )
                 except Exception as sync_err:
-                    print(f"⚠️ [STORAGE] Remote master/BSM.xlsx update note: {sync_err}")
+                    if os.path.exists(tmp_bsm):
+                        os.remove(tmp_bsm)
+                    raise RuntimeError(f"Failed to upload master/BSM.xlsx to storage: {sync_err}") from sync_err
+
+                os.replace(tmp_bsm, bsm_path)
 
                 global _cached_raw_bsm_rows, _history_bsm_cache
                 with _history_cache_lock:

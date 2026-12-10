@@ -1357,6 +1357,7 @@ def _merge_day_reports_into_master(
 
                 results: List[Dict[str, Any]] = []
                 warnings: List[str] = []
+                errors: List[str] = []
                 modified_any = False
 
                 for src in ("starter", "vet", "incident", "stewards"):
@@ -1375,7 +1376,7 @@ def _merge_day_reports_into_master(
                         })
                         continue
 
-                    # Ensure master exists locally before checking/appending
+                    # Ensure master exists locally before checking/appending (if remote exists)
                     if not os.path.isfile(master_path):
                         remote_master = _find_master_report_item(st, src)
                         if remote_master is not None:
@@ -1416,45 +1417,46 @@ def _merge_day_reports_into_master(
                                 warnings.append(warn_msg)
                                 results.append({"source": src, "fileType": ft_label, "action": "skipped_missing_drive_master", "warning": warn_msg})
                             continue
-                        else:
-                            empty_doc = docx.Document()
-                            empty_doc.save(master_path)
 
-                    # Backup existing master .docx before any modification
-                    backup_dir = os.path.join(arch_dir, "backups")
-                    os.makedirs(backup_dir, exist_ok=True)
-                    shutil.copy2(
-                        master_path,
-                        os.path.join(backup_dir, f"{src}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.docx"),
-                    )
+                    has_local_master = os.path.isfile(master_path)
+                    if has_local_master:
+                        # Backup existing master .docx before any modification
+                        backup_dir = os.path.join(arch_dir, "backups")
+                        os.makedirs(backup_dir, exist_ok=True)
+                        shutil.copy2(
+                            master_path,
+                            os.path.join(backup_dir, f"{src}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.docx"),
+                        )
 
-                    existing_dates = set(extract_report_structure(master_path)[0])
-                    if iso_date in existing_dates:
-                        if has_staged:
-                            warn_msg = (
-                                f"Skipped {ft_label} master append: date {iso_date} already exists in master/{canon_name}."
-                            )
-                            warnings.append(warn_msg)
-                            try:
-                                os.remove(staged_path)
-                            except OSError:
-                                pass
-                            _move_staged_incoming_report_to_processed(st, ingested_index, src, iso_date, staged_path)
-                            results.append({
-                                "source": src,
-                                "fileType": ft_label,
-                                "action": "skipped_existing_date",
-                                "warning": warn_msg,
-                            })
-                        else:
-                            results.append({
-                                "source": src,
-                                "fileType": ft_label,
-                                "action": "already_in_master",
-                            })
-                        continue
+                        existing_dates = set(extract_report_structure(master_path)[0])
+                        if iso_date in existing_dates:
+                            if has_staged:
+                                warn_msg = (
+                                    f"Skipped {ft_label} master append: date {iso_date} already exists in master/{canon_name}."
+                                )
+                                warnings.append(warn_msg)
+                                try:
+                                    os.remove(staged_path)
+                                except OSError:
+                                    pass
+                                _move_staged_incoming_report_to_processed(st, ingested_index, src, iso_date, staged_path)
+                                results.append({
+                                    "source": src,
+                                    "fileType": ft_label,
+                                    "action": "skipped_existing_date",
+                                    "warning": warn_msg,
+                                })
+                            else:
+                                results.append({
+                                    "source": src,
+                                    "fileType": ft_label,
+                                    "action": "already_in_master",
+                                })
+                            continue
 
-                    master_doc = docx.Document(master_path)
+                        master_doc = docx.Document(master_path)
+                    else:
+                        master_doc = docx.Document()
                     orig_els = _docx_content_elements(master_doc)
                     orig_count = len(orig_els)
                     pre_digest = _docx_elements_sha256(orig_els)
@@ -1493,13 +1495,31 @@ def _merge_day_reports_into_master(
                             f"Master {canon_name} immutability verification failed; aborting append."
                         )
 
-                    os.replace(tmp_master, master_path)
+                    # Upload verified temp .docx to storage FIRST; only replace local file if upload succeeds
+                    try:
+                        remote_master = _find_master_report_item(st, src)
+                        if remote_master is not None:
+                            st.update(f"{FOLDER_MASTER}/{canon_name}", tmp_master, file_id=remote_master.id)
+                        elif st.backend_name != "gdrive":
+                            st.update(f"{FOLDER_MASTER}/{canon_name}", tmp_master)
+                        else:
+                            raise FileNotFoundError(
+                                f"Cannot update master/{canon_name} on Google Drive: target file does not exist."
+                            )
+                    except Exception as upload_err:
+                        if os.path.exists(tmp_master):
+                            os.remove(tmp_master)
+                        err_msg = f"Failed to upload {ft_label} master/{canon_name} to storage: {upload_err}"
+                        errors.append(err_msg)
+                        results.append({
+                            "source": src,
+                            "fileType": ft_label,
+                            "action": "upload_failed",
+                            "error": err_msg,
+                        })
+                        continue
 
-                    remote_master = _find_master_report_item(st, src)
-                    if remote_master is not None:
-                        st.update(f"{FOLDER_MASTER}/{canon_name}", master_path, file_id=remote_master.id)
-                    elif st.backend_name != "gdrive":
-                        st.update(f"{FOLDER_MASTER}/{canon_name}", master_path)
+                    os.replace(tmp_master, master_path)
 
                     if has_staged:
                         try:
@@ -1543,6 +1563,9 @@ def _merge_day_reports_into_master(
 
                 if modified_any and on_reports_updated is not None:
                     on_reports_updated()
+
+                if errors:
+                    raise RuntimeError("; ".join(errors))
 
                 return {
                     "success": True,

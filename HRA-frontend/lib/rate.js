@@ -6,6 +6,7 @@
 import { db } from "./db.js";
 import { loadRaceExtrasLookup } from "./rating/raceExtras.js";
 import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
+import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "./auditLog.js";
 
 /**
  * Classifies race category into TERMS or HANDICAP.
@@ -139,18 +140,47 @@ export async function rateMeeting(tx = null, userId = null) {
       });
       if (appendRes.ok) {
         const appendData = await appendRes.json().catch(() => ({}));
-        if (Array.isArray(appendData.warnings) && appendData.warnings.length > 0) {
+        if (appendData?.success === false) {
+          const safeErr = sanitizeAuditErrorMessage(appendData.detail || appendData.message || "Pre-rating report append failed");
+          await safeWriteAuditLog({
+            userId: typeof userId === "number" ? userId : null,
+            action: AUDIT_ACTIONS.ERROR,
+            entity: "RACE_DAY",
+            entityId: raceDates.join(","),
+            reason: safeErr,
+            after: { scope: "Master append failure", raceDates, message: safeErr },
+          });
+        } else if (Array.isArray(appendData.warnings) && appendData.warnings.length > 0) {
           console.warn("[RATE] Pre-rating report append warnings:", appendData.warnings);
         }
       } else {
         console.warn(`[RATE] Python backend /api/append-day-reports returned status: ${appendRes.status}`);
+        const safeErr = `Pre-rating report append returned HTTP ${appendRes.status}`;
+        await safeWriteAuditLog({
+          userId: typeof userId === "number" ? userId : null,
+          action: AUDIT_ACTIONS.ERROR,
+          entity: "RACE_DAY",
+          entityId: raceDates.join(","),
+          reason: safeErr,
+          after: { scope: "Master append failure", raceDates, message: safeErr },
+        });
       }
     } catch (appendErr) {
       console.warn(`[RATE] Could not reach /api/append-day-reports at ${pythonApiUrl}:`, appendErr.message);
+      const safeErr = sanitizeAuditErrorMessage(appendErr);
+      await safeWriteAuditLog({
+        userId: typeof userId === "number" ? userId : null,
+        action: AUDIT_ACTIONS.ERROR,
+        entity: "RACE_DAY",
+        entityId: raceDates.join(","),
+        reason: safeErr,
+        after: { scope: "Master append failure", raceDates, message: safeErr },
+      });
     }
   }
 
   let ratings = [];
+  let ratingErrorMsg = null;
   try {
     const response = await fetch(`${pythonApiUrl}/api/predict-meeting`, {
       method: "POST",
@@ -162,15 +192,35 @@ export async function rateMeeting(tx = null, userId = null) {
       const data = await response.json();
       if (data.success && Array.isArray(data.ratings)) {
         ratings = data.ratings;
+      } else {
+        ratingErrorMsg = data?.detail || data?.message || "Rating engine returned no predictions";
       }
     } else {
+      ratingErrorMsg = `Rating engine returned HTTP ${response.status}`;
       console.warn(`[RATE] Python backend /api/predict-meeting returned status: ${response.status}`);
     }
   } catch (backendErr) {
+    ratingErrorMsg = sanitizeAuditErrorMessage(backendErr);
     console.error(`[RATE] Could not reach Python backend at ${pythonApiUrl}:`, backendErr.message);
   }
 
   if (ratings.length === 0) {
+    const safeErr = sanitizeAuditErrorMessage(
+      ratingErrorMsg || "Python /api/predict-meeting did not return predictions"
+    );
+    await safeWriteAuditLog({
+      userId: typeof userId === "number" ? userId : null,
+      action: AUDIT_ACTIONS.ERROR,
+      entity: "Race",
+      entityId: openRaces.map((r) => r.id).join(","),
+      reason: safeErr,
+      after: {
+        scope: "Rating generation failure",
+        raceDates,
+        racesAttempted: openRaces.length,
+        message: safeErr,
+      },
+    });
     return {
       ok: false,
       racesRated: 0,
@@ -205,17 +255,17 @@ export async function rateMeeting(tx = null, userId = null) {
     });
   }
 
-  await client.auditLog.create({
-    data: {
-      action: "GENERATE_RATINGS",
-      entity: "Race",
-      entityId: openRaces.map((r) => r.id).join(","),
-      userId: typeof userId === "number" ? userId : null,
-      after: {
-        raceIds: openRaces.map((r) => r.id),
-        racesRated: openRaces.length,
-        entriesRated: ratings.length,
-      },
+  await safeWriteAuditLog({
+    action: AUDIT_ACTIONS.GENERATE_RATINGS,
+    entity: "Race",
+    entityId: openRaces.map((r) => r.id).join(","),
+    userId: typeof userId === "number" ? userId : null,
+    reason: `Generated ratings for ${ratings.length} horse(s) across ${openRaces.length} race(s)`,
+    after: {
+      raceIds: openRaces.map((r) => r.id),
+      raceDates,
+      racesRated: openRaces.length,
+      entriesRated: ratings.length,
     },
   });
 

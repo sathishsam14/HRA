@@ -14,11 +14,14 @@ import { invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { resetStorageFetchCooldown } from "@/lib/storageSync";
+import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "@/lib/auditLog";
 
 export async function POST(request) {
+  let session = null;
+  let race = null;
   try {
     // 1. Enforce RBAC: HANDICAPPER only
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.SUBMIT_RACE, session);
 
     // 2. Parse request
@@ -37,7 +40,7 @@ export async function POST(request) {
     }
 
     // 3. Fetch Race with entries and existing ratings
-    const race = await db.race.findUnique({
+    race = await db.race.findUnique({
       where: { id: parseInt(raceId, 10) },
       include: {
         entries: {
@@ -129,6 +132,8 @@ export async function POST(request) {
     }
 
     // 6. Execute in ONE database transaction
+    const pendingOverrideAudits = [];
+    let overriddenCount = 0;
     await db.$transaction(async (tx) => {
       const now = new Date();
 
@@ -138,6 +143,7 @@ export async function POST(request) {
         const finalRating = Number(d.finalRating);
         const overridden = Boolean(d.overridden);
         const overrideReason = overridden ? String(d.overrideReason).trim() : null;
+        if (overridden) overriddenCount += 1;
 
         // A. Save Decision for every horse
         await tx.decision.upsert({
@@ -167,7 +173,7 @@ export async function POST(request) {
           data: { currentRating: finalRating },
         });
 
-        // C. Write AuditLog row
+        // C. Collect AuditLog row (written safely right after transaction commit so audit failures never break submit)
         if (overridden) {
           // Check if already logged by instant override save within the last hour
           const recentLog = await tx.auditLog.findFirst({
@@ -189,37 +195,35 @@ export async function POST(request) {
               : [];
             const engineJustification = engineReasonsArr.join(" · ");
 
-            await tx.auditLog.create({
-              data: {
-                action: "OVERRIDE",
-                entity: "Horse",
-                entityId: entry.horse.horseId,
-                userId: session.id,
-                reason: overrideReason || "Handicapper rating override",
-                before: {
-                  horseName: entry.horse.name,
-                  raceNo: race.raceNo,
-                  raceDate: race.raceDate,
-                  distance: race.distance,
-                  currentRating: entry.horse.currentRating,
-                  recommendedRating: entry.rating?.recommendedRating,
-                  recommendedChange: entry.rating?.recommendedChange,
-                  status: entry.rating?.status,
-                  reasons: engineReasonsArr,
-                  engineJustification,
-                  patternDetails,
-                },
-                after: {
-                  horseName: entry.horse.name,
-                  raceNo: race.raceNo,
-                  raceDate: race.raceDate,
-                  distance: race.distance,
-                  finalRating,
-                  finalChange,
-                  overridden: true,
-                  overrideReason,
-                  patternDetails,
-                },
+            pendingOverrideAudits.push({
+              action: AUDIT_ACTIONS.OVERRIDE,
+              entity: "Horse",
+              entityId: entry.horse.horseId,
+              userId: session.id,
+              reason: overrideReason || "Handicapper rating override",
+              before: {
+                horseName: entry.horse.name,
+                raceNo: race.raceNo,
+                raceDate: race.raceDate,
+                distance: race.distance,
+                currentRating: entry.horse.currentRating,
+                recommendedRating: entry.rating?.recommendedRating,
+                recommendedChange: entry.rating?.recommendedChange,
+                status: entry.rating?.status,
+                reasons: engineReasonsArr,
+                engineJustification,
+                patternDetails,
+              },
+              after: {
+                horseName: entry.horse.name,
+                raceNo: race.raceNo,
+                raceDate: race.raceDate,
+                distance: race.distance,
+                finalRating,
+                finalChange,
+                overridden: true,
+                overrideReason,
+                patternDetails,
               },
             });
           }
@@ -232,6 +236,10 @@ export async function POST(request) {
         data: { status: "REVIEWED" },
       });
     });
+
+    for (const overrideAudit of pendingOverrideAudits) {
+      await safeWriteAuditLog(overrideAudit);
+    }
 
     // Append confirmed race rows to Master BSM.xlsx synchronously; abort & restore OPEN on error
     const syncPayload = {
@@ -283,19 +291,70 @@ export async function POST(request) {
       });
       pySyncData = await pyRes.json().catch(() => ({}));
       if (!pyRes.ok || !pySyncData.success) {
+        const errMsg = pySyncData.detail || pySyncData.message || `Master BSM append failed (HTTP ${pyRes.status})`;
+        const safeErr = sanitizeAuditErrorMessage(errMsg);
         await db.race.update({ where: { id: race.id }, data: { status: "OPEN" } }).catch(() => {});
+        await safeWriteAuditLog({
+          userId: session.id,
+          action: AUDIT_ACTIONS.ERROR,
+          entity: "MasterBSM",
+          entityId: String(race.id),
+          reason: safeErr,
+          after: {
+            scope: "Master append failure",
+            raceId: race.id,
+            raceNo: race.raceNo,
+            raceDate: race.raceDate.toISOString().slice(0, 10),
+            message: safeErr,
+          },
+        });
         return NextResponse.json(
-          { error: pySyncData.detail || pySyncData.message || `Master BSM append failed (HTTP ${pyRes.status})` },
+          { error: errMsg },
           { status: pyRes.status || 500 }
         );
       }
     } catch (syncErr) {
+      const safeErr = sanitizeAuditErrorMessage(syncErr);
       await db.race.update({ where: { id: race.id }, data: { status: "OPEN" } }).catch(() => {});
+      await safeWriteAuditLog({
+        userId: session.id,
+        action: AUDIT_ACTIONS.ERROR,
+        entity: "MasterBSM",
+        entityId: String(race.id),
+        reason: safeErr,
+        after: {
+          scope: "Master append failure",
+          raceId: race.id,
+          raceNo: race.raceNo,
+          raceDate: race.raceDate.toISOString().slice(0, 10),
+          message: safeErr,
+        },
+      });
       return NextResponse.json(
         { error: `Failed to append confirmed race to Master BSM: ${syncErr.message}` },
         { status: 502 }
       );
     }
+
+    const confirmedRaceDate = race.raceDate.toISOString().slice(0, 10);
+    await safeWriteAuditLog({
+      userId: session.id,
+      action: AUDIT_ACTIONS.CONFIRM_RACE,
+      entity: "Race",
+      entityId: String(race.id),
+      reason: `Confirmed ${race.venue} Race ${race.raceNo} (${confirmedRaceDate}) · ${race.entries.length} horse(s)`,
+      after: {
+        raceId: race.id,
+        venue: race.venue,
+        raceNo: race.raceNo,
+        raceDate: confirmedRaceDate,
+        distance: race.distance,
+        category: race.category,
+        horseCount: race.entries.length,
+        overriddenCount,
+        appendedRows: pySyncData.appended_rows ?? 0,
+      },
+    });
 
     // Check if ALL races of this race day are now REVIEWED -> finalize master reports (append or no-report line)
     const remainingOpenForDay = await db.race.count({
@@ -325,20 +384,36 @@ export async function POST(request) {
         reportAppendWarnings = Array.isArray(repData.warnings) ? repData.warnings : [];
         reportAppendDetails = repData.results || [];
 
-        await db.auditLog.create({
-          data: {
-            userId: session.id,
-            action: "MASTER_REPORTS_FINALIZED",
-            entity: "RACE_DAY",
-            entityId: raceIsoDate,
-            after: {
-              raceDate: raceIsoDate,
-              warnings: reportAppendWarnings,
-              results: reportAppendDetails,
-            },
+        await safeWriteAuditLog({
+          userId: session.id,
+          action: AUDIT_ACTIONS.MASTER_REPORTS_FINALIZED,
+          entity: "RACE_DAY",
+          entityId: raceIsoDate,
+          reason:
+            reportAppendWarnings.length > 0
+              ? `Finalized master reports with ${reportAppendWarnings.length} warning(s)`
+              : "Finalized 4 master Word reports for race day",
+          after: {
+            raceDate: raceIsoDate,
+            warnings: reportAppendWarnings,
+            results: reportAppendDetails,
           },
         });
       } catch (repErr) {
+        const safeErr = sanitizeAuditErrorMessage(repErr);
+        await safeWriteAuditLog({
+          userId: session.id,
+          action: AUDIT_ACTIONS.ERROR,
+          entity: "RACE_DAY",
+          entityId: raceIsoDate,
+          reason: safeErr,
+          after: {
+            scope: "Day-report finalize failure",
+            raceDate: raceIsoDate,
+            raceId: race.id,
+            message: safeErr,
+          },
+        });
         return NextResponse.json(
           {
             error: `Race marked REVIEWED and appended to BSM, but finalizing master reports for ${raceIsoDate} failed: ${repErr.message}`,
@@ -370,6 +445,22 @@ export async function POST(request) {
   } catch (error) {
     console.error("Submit race error:", error);
     const status = error.status || 500;
+    if (status >= 500 || !error.status) {
+      const safeErr = sanitizeAuditErrorMessage(error);
+      await safeWriteAuditLog({
+        userId: typeof session?.id === "number" ? session.id : null,
+        action: AUDIT_ACTIONS.ERROR,
+        entity: "Race",
+        entityId: race?.id ? String(race.id) : "submit",
+        reason: safeErr,
+        after: {
+          scope: "Submit failure",
+          raceId: race?.id ?? null,
+          raceNo: race?.raceNo ?? null,
+          message: safeErr,
+        },
+      });
+    }
     return NextResponse.json(
       { error: error.message || "Failed to submit race decisions" },
       { status }

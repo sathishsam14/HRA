@@ -1,0 +1,23 @@
+[Unit]
+Description=HRA Next.js Web Frontend (UAT)
+After=network.target postgresql.service hra-uat-api.service
+Wants=hra-uat-api.service
+
+[Service]
+Type=simple
+User=hra
+Group=hra
+WorkingDirectory=/opt/hra/uat/HRA-frontend
+EnvironmentFile=/etc/hra/uat.frontend.env
+ExecStart=/opt/hra/uat/HRA-frontend/node_modules/.bin/next start -H 127.0.0.1 -p 3001
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hra-uat-web
+
+[Install]
+WantedBy=multi-user.target

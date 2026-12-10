@@ -11,6 +11,13 @@ export { PERMISSIONS, ROLES, canPerform };
 export const SESSION_COOKIE_NAME = "hra_session";
 export const SESSION_EXPIRY_SECONDS = 8 * 60 * 60; // 8 hours (BRD / rule requirement)
 
+export function shouldUseSecureCookies() {
+  const raw = (process.env.COOKIE_SECURE ?? "").trim().toLowerCase();
+  if (raw === "true" || raw === "1" || raw === "yes") return true;
+  if (raw === "false" || raw === "0" || raw === "no") return false;
+  return process.env.NODE_ENV === "production";
+}
+
 function getSecretKey() {
   const secret = process.env.SESSION_SECRET;
   if (!secret) {

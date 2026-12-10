@@ -5,6 +5,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { syncCacheWithUser, clearActiveUserCache } from "@/lib/clientCache";
 
 const AuthContext = createContext(null);
 
@@ -24,12 +25,16 @@ export function AuthProvider({ children }) {
 
       if (res.ok) {
         const data = await res.json();
-        setUser(data.user || null);
+        const nextUser = data.user || null;
+        syncCacheWithUser(nextUser);
+        setUser(nextUser);
       } else {
+        clearActiveUserCache();
         setUser(null);
       }
     } catch (err) {
       console.error("Failed to verify user session with server", err);
+      clearActiveUserCache();
       setUser(null);
     } finally {
       setLoading(false);
@@ -54,6 +59,7 @@ export function AuthProvider({ children }) {
       const data = await res.json().catch(() => ({}));
 
       if (res.ok && data.ok) {
+        syncCacheWithUser(data.user);
         setUser(data.user);
         return { success: true, user: data.user };
       }
@@ -76,6 +82,7 @@ export function AuthProvider({ children }) {
    * Logs out against /api/auth/logout
    */
   const logout = async () => {
+    clearActiveUserCache();
     try {
       await fetch("/api/auth/logout", {
         method: "POST",
@@ -84,6 +91,7 @@ export function AuthProvider({ children }) {
     } catch (err) {
       console.error("Logout network error:", err);
     } finally {
+      clearActiveUserCache();
       setUser(null);
       if (typeof window !== "undefined") {
         window.location.href = "/login";

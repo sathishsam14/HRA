@@ -5,20 +5,30 @@ import Link from "next/link";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
-import { ArrowRight, Upload, FileText, CheckCircle2, Clock, AlertTriangle, Activity, Loader2 } from "lucide-react";
+import { ArrowRight, Upload, FileText, CheckCircle2, Clock, AlertTriangle, Activity } from "lucide-react";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
 
 function DashboardContent() {
   const { user } = useAuth();
   const isAdmin = user?.role === "ADMIN";
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = buildUserCacheKey(user, "dashboard");
+  const initialCached = getCachedEntry(cacheKey);
+  const [data, setData] = useState(initialCached?.data ?? null);
+  const [loading, setLoading] = useState(!initialCached?.data);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(initialCached?.updatedAt ?? null);
   const isFetchingRef = useRef(false);
 
-  const loadStats = async (silent = false) => {
-    if (silent && isFetchingRef.current) return;
+  const loadStats = async ({ background = false, silent = false } = {}) => {
+    if (!cacheKey) return;
+    if ((silent || background) && isFetchingRef.current) return;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 25000);
     isFetchingRef.current = true;
+    if (background && !silent) {
+      setRefreshing(true);
+    }
     try {
       const res = await fetch("/api/dashboard/stats", {
         cache: "no-store",
@@ -28,9 +38,11 @@ function DashboardContent() {
       const json = await res.json();
       if (!silent || (json?.stats?.racesAwaitingReview ?? 0) > 0) {
         setData(json);
+        const ts = setCachedEntry(cacheKey, json);
+        setLastUpdatedAt(ts);
       }
     } catch (err) {
-      if (!silent) {
+      if (!silent && !background) {
         console.error("Dashboard data load error:", err);
       }
     } finally {
@@ -38,13 +50,29 @@ function DashboardContent() {
       isFetchingRef.current = false;
       if (!silent) {
         setLoading(false);
+        setRefreshing(false);
       }
     }
   };
 
   useEffect(() => {
-    loadStats(false);
-  }, []);
+    if (!cacheKey) {
+      setData(null);
+      setLoading(false);
+      return;
+    }
+    const cached = getCachedEntry(cacheKey);
+    if (cached?.data) {
+      setData(cached.data);
+      setLastUpdatedAt(cached.updatedAt);
+      setLoading(false);
+      loadStats({ background: true, silent: false });
+    } else {
+      setData(null);
+      setLoading(true);
+      loadStats({ background: false, silent: false });
+    }
+  }, [cacheKey]);
 
   const stats = data?.stats || {
     racesAwaitingReview: 0,
@@ -62,7 +90,7 @@ function DashboardContent() {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
       }
-      loadStats(true);
+      loadStats({ background: true, silent: true });
     };
 
     const intervalId = setInterval(runSilentCheck, POLL_INTERVAL_MS);
@@ -249,23 +277,23 @@ function DashboardContent() {
           </div>
 
           {accuracy.benchmarks?.length > 0 && (
-            <div className="mt-4 overflow-x-auto border border-slate-200 rounded-lg">
+            <div className="mt-4 overflow-x-auto max-h-[280px] border border-slate-200 rounded-lg relative">
               <table className="w-full text-left border-collapse text-xs">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-slate-50">
                   <tr className="bg-slate-50 border-b border-slate-200">
-                    <th className="px-4 py-2 font-semibold text-slate-600">btc_rating_model.validate() Benchmark</th>
-                    <th className="px-4 py-2 font-semibold text-slate-600 text-right">MAE</th>
-                    <th className="px-4 py-2 font-semibold text-slate-600 text-right">Exact</th>
-                    <th className="px-4 py-2 font-semibold text-slate-600 text-right">Within ±2</th>
+                    <th className="sticky left-0 z-30 bg-slate-50 px-4 py-2 font-semibold text-slate-600 whitespace-nowrap shadow-[1px_0_0_#E2E8F0]">btc_rating_model.validate() Benchmark</th>
+                    <th className="px-4 py-2 font-semibold text-slate-600 text-right whitespace-nowrap">MAE</th>
+                    <th className="px-4 py-2 font-semibold text-slate-600 text-right whitespace-nowrap">Exact</th>
+                    <th className="px-4 py-2 font-semibold text-slate-600 text-right whitespace-nowrap">Within ±2</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {accuracy.benchmarks.map((b, i) => (
-                    <tr key={i} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-2 font-medium text-slate-800">{b.model}</td>
-                      <td className="px-4 py-2 text-right font-mono text-slate-700">{b.mae ?? "—"}</td>
-                      <td className="px-4 py-2 text-right font-mono text-slate-700">{b.exact_pct != null ? `${b.exact_pct}%` : "—"}</td>
-                      <td className="px-4 py-2 text-right font-mono text-slate-700">{b.within2_pct != null ? `${b.within2_pct}%` : "—"}</td>
+                    <tr key={i} className="group hover:bg-slate-50/70">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 px-4 py-2 font-medium text-slate-800 whitespace-nowrap shadow-[1px_0_0_#E2E8F0]">{b.model}</td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{b.mae ?? "—"}</td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{b.exact_pct != null ? `${b.exact_pct}%` : "—"}</td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{b.within2_pct != null ? `${b.within2_pct}%` : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -283,70 +311,81 @@ function DashboardContent() {
             <h2 className="text-base font-semibold text-slate-900">
               Races waiting for review
             </h2>
-            <div className="flex items-center gap-3">
+            {refreshing && lastUpdatedAt ? (
+              <div className="flex items-center gap-3">
+                <TableUpdatedBadge refreshing={refreshing} updatedAt={lastUpdatedAt} />
+                <Link
+                  href="/rating-engine"
+                  className="text-xs font-medium text-[#2563EB] hover:underline"
+                >
+                  View in Engine →
+                </Link>
+              </div>
+            ) : (
               <Link
                 href="/rating-engine"
                 className="text-xs font-medium text-[#2563EB] hover:underline"
               >
                 View in Engine →
               </Link>
-            </div>
+            )}
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[44px]">
-                  <th className="px-5 py-3 font-semibold uppercase tracking-wider text-[#475569]">RACE</th>
-                  <th className="px-5 py-3 font-semibold uppercase tracking-wider text-[#475569]">DATE</th>
-                  <th className="px-5 py-3 font-semibold uppercase tracking-wider text-[#475569]">CATEGORY</th>
-                  <th className="px-5 py-3 font-semibold uppercase tracking-wider text-[#475569]">DISTANCE</th>
-                  <th className="px-5 py-3 font-semibold uppercase tracking-wider text-[#475569] text-center">RUNNERS</th>
-                  <th className="px-5 py-3 font-semibold uppercase tracking-wider text-[#475569] text-right">ACTION</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EEF2F6]">
-                {loading ? (
-                  <tr>
-                    <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
-                      <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-                        <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
-                        <span>Checking storage &amp; loading races...</span>
-                      </div>
-                    </td>
+          <div className="relative z-0" style={{ "--hra-table-row-h": "48px" }}>
+            <TableProgressBar active={loading || refreshing} />
+            <div
+              className={`hra-table-scroll relative ${
+                !loading && waitingRaces.length >= 5 ? "hra-table-scroll-5rows" : ""
+              }`}
+            >
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="sticky top-0 z-20 bg-[#F1F5F9]">
+                  <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[var(--hra-table-header-h)]">
+                    <th className="sticky left-0 z-30 bg-[#F1F5F9] px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap min-w-[130px] shadow-[1px_0_0_#CBD5E1]">RACE</th>
+                    <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap">DATE</th>
+                    <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap">CATEGORY</th>
+                    <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap">DISTANCE</th>
+                    <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] text-center whitespace-nowrap">RUNNERS</th>
+                    <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] text-right whitespace-nowrap">ACTION</th>
                   </tr>
-                ) : waitingRaces.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
-                      <div className="flex flex-col items-center justify-center py-2">
-                        <p className="text-sm font-semibold text-slate-700">No current races available.</p>
-                        <p className="text-xs text-slate-400 mt-0.5">Incoming race cards awaiting handicapper review will appear here once ingested.</p>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  waitingRaces.map((race) => (
-                    <tr key={race.id} className="h-[48px] hover:bg-[#F8FAFC] transition-colors">
-                      <td className="px-5 py-3 font-bold text-slate-900">
-                        {race.venue} Race {race.raceNo}
-                      </td>
-                      <td className="px-5 py-3 text-slate-600">{race.raceDateFormatted}</td>
-                      <td className="px-5 py-3 text-slate-700 font-medium">{race.category}</td>
-                      <td className="px-5 py-3 text-slate-600">{race.distance} m</td>
-                      <td className="px-5 py-3 text-slate-700 text-center font-semibold">{race.runners}</td>
-                      <td className="px-5 py-3 text-right">
-                        <Link
-                          href={`/rating-engine?race=${race.id}`}
-                          className="text-[#2563EB] hover:underline font-semibold"
-                        >
-                          Review →
-                        </Link>
+                </thead>
+                <tbody className="divide-y divide-[#EEF2F6]">
+                  {loading ? (
+                    <TableLoadingRows colSpan={6} rows={3} />
+                  ) : waitingRaces.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
+                        <div className="flex flex-col items-center justify-center py-2">
+                          <p className="text-sm font-semibold text-slate-700">No current races available.</p>
+                          <p className="text-xs text-slate-400 mt-0.5">Incoming race cards awaiting handicapper review will appear here once ingested.</p>
+                        </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    waitingRaces.map((race) => (
+                      <tr key={race.id} className="group h-[var(--hra-table-row-h)] hover:bg-[#F8FAFC] transition-colors">
+                        <td className="sticky left-0 z-10 bg-white group-hover:bg-[#F8FAFC] px-5 py-3 font-bold text-slate-900 whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
+                          {race.venue} Race {race.raceNo}
+                        </td>
+                        <td className="px-5 py-3 text-slate-600 whitespace-nowrap">{race.raceDateFormatted}</td>
+                        <td className="px-5 py-3 text-slate-700 font-medium whitespace-nowrap">{race.category}</td>
+                        <td className="px-5 py-3 text-slate-600 whitespace-nowrap">{race.distance} m</td>
+                        <td className="px-5 py-3 text-slate-700 text-center font-semibold whitespace-nowrap">{race.runners}</td>
+                        <td className="px-5 py-3 text-right whitespace-nowrap">
+                          <Link
+                            href={`/rating-engine?race=${race.id}`}
+                            className="text-[#2563EB] hover:underline font-semibold"
+                          >
+                            Review →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {loading && <TableLoadingOverlay message="Checking storage & loading races..." />}
           </div>
         </div>
 

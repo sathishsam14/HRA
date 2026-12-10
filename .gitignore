@@ -17,7 +17,15 @@ __pycache__/
 # Environment variables
 .env
 .env.*
+*.env
 !.env.example
+!deploy/env/*.env.example
+deploy/env/*.env
+service-account*.json
+*credentials*.json
+*.pem
+*.key
+id_rsa*
 
 # Local data and uploaded files
 uploads/
@@ -34,9 +42,14 @@ archive/
 *.xls
 *.csv
 
-# Database dumps
+# Database dumps and backups
 *.dump
 *.bak
+*.sql
+!HRA-frontend/prisma/migrations/**/migration.sql
+*.sql.gz
+backups/
+**/backups/
 
 # System files
 .DS_Store

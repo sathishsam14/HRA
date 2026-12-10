@@ -4,9 +4,11 @@
 
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
+import { safeWriteAuditLog, AUDIT_ACTIONS } from "@/lib/auditLog";
 import {
   verifyPassword,
   createSessionToken,
+  shouldUseSecureCookies,
   SESSION_COOKIE_NAME,
   SESSION_EXPIRY_SECONDS,
 } from "@/lib/auth";
@@ -18,6 +20,15 @@ export async function POST(request) {
     const password = String(body.password || "");
 
     if (!rawEmail || !password) {
+      if (rawEmail) {
+        await safeWriteAuditLog({
+          action: AUDIT_ACTIONS.LOGIN_FAILED,
+          entity: "Auth",
+          entityId: rawEmail,
+          reason: "wrong password",
+          after: { email: rawEmail, failReason: "wrong password" },
+        });
+      }
       return NextResponse.json(
         { error: "Invalid email or password" },
         { status: 401 }
@@ -34,8 +45,21 @@ export async function POST(request) {
       },
     });
 
-    // 1. User does not exist
+    // 1. User does not exist or is inactive
     if (!user || !user.active) {
+      const failReason = user && !user.active ? "inactive" : "wrong password";
+      await safeWriteAuditLog({
+        userId: user?.id ?? null,
+        action: AUDIT_ACTIONS.LOGIN_FAILED,
+        entity: "Auth",
+        entityId: user?.email || rawEmail,
+        reason: failReason,
+        after: {
+          email: rawEmail,
+          failReason,
+          accountExists: Boolean(user),
+        },
+      });
       return NextResponse.json(
         { error: "Invalid email or password" },
         { status: 401 }
@@ -46,6 +70,18 @@ export async function POST(request) {
     const now = new Date();
     if (user.lockedUntil && user.lockedUntil > now) {
       const minutesRemaining = Math.ceil((user.lockedUntil.getTime() - now.getTime()) / (60 * 1000));
+      await safeWriteAuditLog({
+        userId: user.id,
+        action: AUDIT_ACTIONS.LOGIN_FAILED,
+        entity: "Auth",
+        entityId: user.email,
+        reason: "locked",
+        after: {
+          email: rawEmail,
+          failReason: "locked",
+          minutesRemaining,
+        },
+      });
 
       return NextResponse.json(
         {
@@ -75,6 +111,20 @@ export async function POST(request) {
         },
       });
 
+      const failReason = newFailedLogins >= 5 ? "locked" : "wrong password";
+      await safeWriteAuditLog({
+        userId: user.id,
+        action: AUDIT_ACTIONS.LOGIN_FAILED,
+        entity: "Auth",
+        entityId: user.email,
+        reason: failReason,
+        after: {
+          email: rawEmail,
+          failReason,
+          failedLogins: newFailedLogins,
+        },
+      });
+
       if (newFailedLogins >= 5) {
         return NextResponse.json(
           {
@@ -100,6 +150,19 @@ export async function POST(request) {
       },
     });
 
+    await safeWriteAuditLog({
+      userId: user.id,
+      action: AUDIT_ACTIONS.LOGIN,
+      entity: "User",
+      entityId: String(user.id),
+      reason: "Signed in",
+      after: {
+        email: user.email,
+        name: user.name,
+        role: user.role,
+      },
+    });
+
     // 5. Create signed JWT session token with jose (8 hour expiry)
     const sessionPayload = {
       id: user.id,
@@ -119,7 +182,7 @@ export async function POST(request) {
       name: SESSION_COOKIE_NAME,
       value: sessionToken,
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: shouldUseSecureCookies(),
       sameSite: "lax",
       path: "/",
       maxAge: SESSION_EXPIRY_SECONDS,

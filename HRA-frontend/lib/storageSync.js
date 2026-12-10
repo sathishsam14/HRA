@@ -7,13 +7,41 @@ import db from "./db.js";
 import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
 import { importFile } from "./import/index.js";
 import { invalidateServerCache } from "./serverCache.js";
+import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "./auditLog.js";
 
 let inFlightSyncPromise = null;
 let lastFetchNowAt = 0;
+let lastStorageErrKey = "";
+let lastStorageErrAt = 0;
 const FETCH_COOLDOWN_MS = 45000;
+const STORAGE_ERR_DEDUP_MS = 60000;
+
+async function logStorageSyncError(key, reason, details, userId = null) {
+  const now = Date.now();
+  if (lastStorageErrKey === key && now - lastStorageErrAt < STORAGE_ERR_DEDUP_MS) {
+    return;
+  }
+  lastStorageErrKey = key;
+  lastStorageErrAt = now;
+  const safeErr = sanitizeAuditErrorMessage(reason);
+  await safeWriteAuditLog({
+    userId: typeof userId === "number" ? userId : null,
+    action: AUDIT_ACTIONS.ERROR,
+    entity: "StorageSync",
+    entityId: String(details?.fileName || key).slice(0, 180),
+    reason: safeErr,
+    after: {
+      scope: "Storage/ingestion failure",
+      ...details,
+      message: safeErr,
+    },
+  });
+}
 
 export function resetStorageFetchCooldown() {
   lastFetchNowAt = 0;
+  lastStorageErrKey = "";
+  lastStorageErrAt = 0;
 }
 
 export async function applyBackendPendingItemsToDb(items, userId = null) {
@@ -57,6 +85,20 @@ export async function applyBackendPendingItemsToDb(items, userId = null) {
           });
           acks.push({ sha256, status: "PROCESSED" });
         }
+        const safeErr = sanitizeAuditErrorMessage(item.errorText || "Validation failed");
+        await safeWriteAuditLog({
+          userId: typeof userId === "number" ? userId : null,
+          action: AUDIT_ACTIONS.ERROR,
+          entity: "StorageSync",
+          entityId: fileName,
+          reason: safeErr,
+          after: {
+            scope: "Storage/ingestion failure",
+            fileName,
+            fileType,
+            message: safeErr,
+          },
+        });
         dbResults.push({ fileName, fileType, status: "FAILED", error: item.errorText });
         continue;
       }
@@ -132,8 +174,34 @@ export async function applyBackendPendingItemsToDb(items, userId = null) {
         });
         acks.push({ sha256, status: "PROCESSED" });
       }
+      await safeWriteAuditLog({
+        userId: typeof userId === "number" ? userId : null,
+        action: AUDIT_ACTIONS.FILE_IMPORT,
+        entity: fileType,
+        entityId: fileName,
+        reason: `Imported ${fileType} file from storage`,
+        after: {
+          fileName,
+          fileType,
+          source: "STORAGE",
+        },
+      });
       dbResults.push({ fileName, fileType, status: "PROCESSED" });
     } catch (err) {
+      const safeErr = sanitizeAuditErrorMessage(err);
+      await safeWriteAuditLog({
+        userId: typeof userId === "number" ? userId : null,
+        action: AUDIT_ACTIONS.ERROR,
+        entity: "StorageSync",
+        entityId: fileName,
+        reason: safeErr,
+        after: {
+          scope: "Storage/ingestion failure",
+          fileName,
+          fileType,
+          message: safeErr,
+        },
+      });
       dbResults.push({ fileName, fileType, status: "FAILED", error: err.message });
     }
   }
@@ -190,8 +258,21 @@ export async function syncPendingBackendToDb(userId = null, options = {}) {
             if (fetchJson?.saved > 0 || fetchJson?.master_changed || fetchJson?.reports_changed) {
               fetchChanged = true;
             }
+          } else {
+            await logStorageSyncError(
+              `fetch-now-http-${fetchRes.status}`,
+              `Storage fetch failed (HTTP ${fetchRes.status})`,
+              { operation: "fetch-now", status: fetchRes.status },
+              userId
+            );
           }
-        } catch {
+        } catch (fetchErr) {
+          await logStorageSyncError(
+            "fetch-now-network",
+            fetchErr,
+            { operation: "fetch-now" },
+            userId
+          );
           // Non-fatal if storage fetch temporarily fails; still drain pending-sync
         }
       }
@@ -202,6 +283,12 @@ export async function syncPendingBackendToDb(userId = null, options = {}) {
         signal: AbortSignal.timeout(8000),
       });
       if (!pendingRes.ok) {
+        await logStorageSyncError(
+          `pending-sync-http-${pendingRes.status}`,
+          `Storage pending-sync failed (HTTP ${pendingRes.status})`,
+          { operation: "pending-sync", status: pendingRes.status },
+          userId
+        );
         return { synced: 0, hasNewStorageData: fetchChanged, error: `HTTP ${pendingRes.status}` };
       }
 
@@ -222,6 +309,7 @@ export async function syncPendingBackendToDb(userId = null, options = {}) {
         dbResults,
       };
     } catch (err) {
+      await logStorageSyncError("pending-sync-error", err, { operation: "pending-sync" }, userId);
       return { synced: 0, hasNewStorageData: fetchChanged, error: err.message };
     } finally {
       inFlightSyncPromise = null;

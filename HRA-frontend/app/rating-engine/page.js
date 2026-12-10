@@ -6,6 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import OverrideDialog from "@/components/OverrideDialog";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import FilterSelect from "@/components/FilterSelect";
+import { buildUserCacheKey, getCachedEntry, setCachedEntry, invalidateAllScreenCaches } from "@/lib/clientCache";
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, ROLES } from "@/lib/permissions";
 import {
@@ -102,20 +105,30 @@ function RatingEngineContent() {
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [distanceFilter, setDistanceFilter] = useState("ALL");
 
-  // Server data state
-  const [loading, setLoading] = useState(true);
+  // Server data state (hydrated immediately from user-scoped shared client cache on route return)
+  const defaultRatingCacheKey = buildUserCacheKey(user, "rating", "default");
+  const initialRatingEntry = getCachedEntry(defaultRatingCacheKey);
+  const initialRatingCached = initialRatingEntry?.data;
+  const [loading, setLoading] = useState(!(initialRatingCached && Array.isArray(initialRatingCached.races) && initialRatingCached.races.length > 0));
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(initialRatingEntry?.updatedAt ?? null);
   const [error, setError] = useState(null);
-  const [filterOptions, setFilterOptions] = useState({
-    venues: [],
-    dates: [],
-    raceTypes: [],
-    raceNos: [],
-    categories: [],
-    categoriesByType: { Handicap: [], Terms: [] },
-    distances: [],
+  const [filterOptions, setFilterOptions] = useState(
+    initialRatingCached?.filters || {
+      venues: [],
+      dates: [],
+      raceTypes: [],
+      raceNos: [],
+      categories: [],
+      categoriesByType: { Handicap: [], Terms: [] },
+      distances: [],
+    }
+  );
+  const [races, setRaces] = useState(initialRatingCached?.races || []);
+  const [selectedRaceId, setSelectedRaceId] = useState(() => {
+    if (initialRatingCached?.races?.length > 0) return "ALL";
+    return null;
   });
-  const [races, setRaces] = useState([]);
-  const [selectedRaceId, setSelectedRaceId] = useState(null);
 
   // Computed categories based on race type
   const availableCategories = useMemo(() => {
@@ -141,33 +154,26 @@ function RatingEngineContent() {
   // Local working decisions (entryId -> { finalChange, finalRating, overridden, overrideReason })
   const [workingDecisions, setWorkingDecisions] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
   const [overrideModalHorse, setOverrideModalHorse] = useState(null);
   const [selectedHorseId, setSelectedHorseId] = useState(null);
   const [expandedJockeyTrainer, setExpandedJockeyTrainer] = useState(false);
-  const [patternInfo, setPatternInfo] = useState(null);
-  const [ratingModeLabel, setRatingModeLabel] = useState("Pattern Mode");
-  const [masterDataReady, setMasterDataReady] = useState(false);
-  const [masterEntries, setMasterEntries] = useState(0);
-  const [loadedReportSources, setLoadedReportSources] = useState([]);
+  const [patternInfo, setPatternInfo] = useState(initialRatingCached?.patternInfo || null);
+  const [ratingModeLabel, setRatingModeLabel] = useState(initialRatingCached?.ratingModeLabel || "Pattern Mode");
+  const [masterDataReady, setMasterDataReady] = useState(Boolean(initialRatingCached?.masterDataReady));
+  const [masterEntries, setMasterEntries] = useState(initialRatingCached?.masterEntries || 0);
+  const [loadedReportSources, setLoadedReportSources] = useState(
+    Array.isArray(initialRatingCached?.loadedReportSources) ? initialRatingCached.loadedReportSources : []
+  );
 
   const isFetchingRacesRef = useRef(false);
 
   const clearClientRatingCache = useCallback(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const keysToRemove = [];
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const k = sessionStorage.key(i);
-        if (k && (k.startsWith("hra_cache_rating_") || k.startsWith("hra_cache_mis_"))) {
-          keysToRemove.push(k);
-        }
-      }
-      keysToRemove.forEach((k) => sessionStorage.removeItem(k));
-    } catch {}
+    invalidateAllScreenCaches();
   }, []);
 
-  // Fetch races from server with instant sessionStorage cache on module switch
+  // Fetch races from server with instant shared SWR cache on module switch
   const loadRaces = async (forceRefresh = false, { silent = false } = {}) => {
     if (silent && isFetchingRacesRef.current) {
       return;
@@ -181,7 +187,8 @@ function RatingEngineContent() {
     if (categoryFilter !== "ALL") params.set("category", categoryFilter);
     if (distanceFilter !== "ALL") params.set("distance", distanceFilter);
 
-    const cacheKey = `hra_cache_rating_${params.toString() || "default"}`;
+    const cacheKey = buildUserCacheKey(user, "rating", params.toString() || "default");
+    if (!cacheKey) return;
     let hasCachedData = false;
 
     const applyPayload = (data) => {
@@ -229,28 +236,26 @@ function RatingEngineContent() {
       }
     };
 
-    if (!forceRefresh && !silent && typeof window !== "undefined") {
-      try {
-        const cachedRaw = sessionStorage.getItem(cacheKey);
-        if (cachedRaw) {
-          const cached = JSON.parse(cachedRaw);
-          if (cached && cached.data && Array.isArray(cached.data.races) && cached.data.races.length > 0) {
-            hasCachedData = true;
-            applyPayload(cached.data);
-            setLoading(false);
-          }
-        }
-      } catch (cacheErr) {
-        console.warn("Rating Engine cache read error:", cacheErr);
+    if (!forceRefresh && !silent) {
+      const cached = getCachedEntry(cacheKey);
+      if (cached && cached.data && Array.isArray(cached.data.races) && cached.data.races.length > 0) {
+        hasCachedData = true;
+        applyPayload(cached.data);
+        setLastUpdatedAt(cached.updatedAt);
+        setLoading(false);
+        setRefreshing(true);
       }
     }
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 25000);
     isFetchingRacesRef.current = true;
+    if (forceRefresh && !silent && races.length > 0) {
+      setRefreshing(true);
+    }
     try {
       // Keep loading indicator visible until storage check & processing complete whenever no active races are cached
-      if (!silent && !hasCachedData && races.length === 0) {
+      if (!silent && !hasCachedData && (forceRefresh ? races.length === 0 : true)) {
         setLoading(true);
       }
       if (!silent) {
@@ -266,16 +271,11 @@ function RatingEngineContent() {
       }
 
       const data = await res.json();
-      if (typeof window !== "undefined") {
-        try {
-          if (Array.isArray(data.races) && data.races.length > 0) {
-            sessionStorage.setItem(cacheKey, JSON.stringify({ data, timestamp: Date.now() }));
-          } else {
-            clearClientRatingCache();
-          }
-        } catch (saveErr) {
-          console.warn("Rating Engine cache save error:", saveErr);
-        }
+      if (Array.isArray(data.races) && data.races.length > 0) {
+        const ts = setCachedEntry(cacheKey, data);
+        setLastUpdatedAt(ts);
+      } else {
+        clearClientRatingCache();
       }
       if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
         applyPayload(data);
@@ -298,6 +298,7 @@ function RatingEngineContent() {
       isFetchingRacesRef.current = false;
       if (!silent) {
         setLoading(false);
+        setRefreshing(false);
       }
     }
   };
@@ -397,6 +398,37 @@ function RatingEngineContent() {
 
     return `/api/rating-engine/export?${params.toString()}`;
   }, [selectedRaceId, races, venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter]);
+
+  const handleDownloadExcel = async () => {
+    if (downloadingExcel || currentHorses.length === 0) return;
+    try {
+      setDownloadingExcel(true);
+      const response = await fetch(exportHref);
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || "Failed to download Excel report");
+      }
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="?([^"]+)"?/i);
+      const filename =
+        match?.[1] ||
+        `BTC_Current_Race_Ratings_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Download Excel error:", err);
+      alert(err.message || "Failed to download Excel report. Please try again.");
+    } finally {
+      setDownloadingExcel(false);
+    }
+  };
 
   // Target race to confirm for sticky bottom bar (Requirement 5)
   const [targetConfirmRaceId, setTargetConfirmRaceId] = useState(null);
@@ -793,9 +825,32 @@ function RatingEngineContent() {
       {/* Page Title & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-semibold text-[#12306B] leading-tight">
-            Rating Engine
-          </h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-[28px] font-semibold text-[#12306B] leading-tight">
+              Rating Engine
+            </h1>
+            {currentRace && (
+              <span
+                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border ${
+                  isRaceReviewed
+                    ? "bg-slate-100 text-slate-700 border-slate-300"
+                    : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                }`}
+              >
+                {isRaceReviewed ? (
+                  <>
+                    <Lock className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Reviewed (Locked)</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>Awaiting Review</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-slate-500 mt-1">
             Automated race calculations, handicapper reviews, and coefficient controls
           </p>
@@ -828,73 +883,68 @@ function RatingEngineContent() {
         </div>
       )}
 
-      {/* 2. Filters & Race Selection Card */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#EEF2F6]">
+      {/* 2. Filters & Race Selection Card + Horses Table Card (sticky boundary stops when table exits) */}
+      <div className="space-y-6">
+      <div className="sticky -top-3 md:-top-5 z-20 before:content-[''] before:absolute before:-top-[13px] before:-inset-x-[1px] before:h-[13px] before:bg-[#F8FAFC] before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 flex-nowrap overflow-x-auto w-full">
             {/* Venue Dropdown */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">VENUE</label>
-              <select
+              <FilterSelect
                 value={venueFilter}
-                onChange={(e) => setVenueFilter(e.target.value)}
-                className="appearance-none h-9 pl-3 pr-8 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer"
-              >
-                <option value="ALL">All Venues</option>
-                {filterOptions.venues.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-6 pointer-events-none" />
+                onChange={setVenueFilter}
+                ariaLabel="VENUE"
+                buttonClassName="h-9 px-3"
+                options={[
+                  { value: "ALL", label: "All Venues" },
+                  ...filterOptions.venues.map((v) => ({ value: v, label: v })),
+                ]}
+              />
             </div>
 
             {/* Date dropdown */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">RACE DATE</label>
-              <select
+              <FilterSelect
                 value={dateFilter}
-                onChange={(e) => {
-                  setDateFilter(e.target.value);
+                onChange={(val) => {
+                  setDateFilter(val);
                   setRaceNoFilter("ALL");
                   setSelectedRaceId("ALL");
                   setSelectedHorseId(null);
                 }}
-                className="appearance-none h-9 pl-3 pr-8 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer"
-              >
-                <option value="ALL">All Dates</option>
-                {filterOptions.dates.map((d) => (
-                  <option key={d} value={d}>
-                    {formatDisplayDate(d)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-6 pointer-events-none" />
+                ariaLabel="RACE DATE"
+                buttonClassName="h-9 px-3"
+                options={[
+                  { value: "ALL", label: "All Dates" },
+                  ...filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) })),
+                ]}
+              />
             </div>
 
             {/* Race Type dropdown */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">RACE TYPE</label>
-              <select
+              <FilterSelect
                 value={raceTypeFilter}
-                onChange={(e) => handleRaceTypeChange(e.target.value)}
-                className="appearance-none h-9 pl-3 pr-8 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer"
-              >
-                <option value="ALL">All Types</option>
-                <option value="Handicap">Handicap</option>
-                <option value="Terms">Terms</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-6 pointer-events-none" />
+                onChange={handleRaceTypeChange}
+                ariaLabel="RACE TYPE"
+                buttonClassName="h-9 px-3"
+                options={[
+                  { value: "ALL", label: "All Types" },
+                  { value: "Handicap", label: "Handicap" },
+                  { value: "Terms", label: "Terms" },
+                ]}
+              />
             </div>
 
             {/* Race No dropdown */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">RACE NO</label>
-              <select
+              <FilterSelect
                 value={raceNoFilter}
-                onChange={(e) => {
-                  const val = e.target.value;
+                onChange={(val) => {
                   setRaceNoFilter(val);
                   if (val === "ALL") {
                     setSelectedRaceId("ALL");
@@ -904,68 +954,61 @@ function RatingEngineContent() {
                   }
                   setSelectedHorseId(null);
                 }}
-                className="appearance-none h-9 pl-3 pr-8 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer"
-              >
-                <option value="ALL">All Races</option>
-                {(filterOptions.raceNos || []).map((no) => (
-                  <option key={no} value={no}>
-                    Race {no}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-6 pointer-events-none" />
+                ariaLabel="RACE NO"
+                buttonClassName="h-9 px-3"
+                options={[
+                  { value: "ALL", label: "All Races" },
+                  ...(filterOptions.raceNos || []).map((no) => ({ value: String(no), label: `Race ${no}` })),
+                ]}
+              />
             </div>
 
             {/* Category dropdown */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">CATEGORY</label>
-              <select
+              <FilterSelect
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="appearance-none h-9 pl-3 pr-8 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer"
-              >
-                <option value="ALL">
-                  {raceTypeFilter === "Handicap"
-                    ? "All Handicap Categories"
-                    : raceTypeFilter === "Terms"
-                    ? "All Terms Categories"
-                    : "All Categories"}
-                </option>
-                {availableCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-6 pointer-events-none" />
+                onChange={setCategoryFilter}
+                ariaLabel="CATEGORY"
+                buttonClassName="h-9 px-3"
+                options={[
+                  {
+                    value: "ALL",
+                    label:
+                      raceTypeFilter === "Handicap"
+                        ? "All Handicap Categories"
+                        : raceTypeFilter === "Terms"
+                        ? "All Terms Categories"
+                        : "All Categories",
+                  },
+                  ...availableCategories.map((c) => ({ value: c, label: c })),
+                ]}
+              />
             </div>
 
             {/* Distance dropdown */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">DISTANCE</label>
-              <select
+              <FilterSelect
                 value={distanceFilter}
-                onChange={(e) => setDistanceFilter(e.target.value)}
-                className="appearance-none h-9 pl-3 pr-8 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer"
-              >
-                <option value="ALL">All Distances</option>
-                {filterOptions.distances.map((dist) => (
-                  <option key={dist} value={dist}>
-                    {dist} m
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-6 pointer-events-none" />
+                onChange={setDistanceFilter}
+                ariaLabel="DISTANCE"
+                buttonClassName="h-9 px-3"
+                options={[
+                  { value: "ALL", label: "All Distances" },
+                  ...filterOptions.distances.map((dist) => ({ value: String(dist), label: `${dist} m` })),
+                ]}
+              />
             </div>
 
             {/* Select Specific Race from filtered results */}
             {races.length > 0 && (
               <div className="relative">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">SELECT RACE</label>
-                <select
+                <FilterSelect
                   value={selectedRaceId || "ALL"}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  highlighted
+                  onChange={(val) => {
                     if (val === "ALL") {
                       setSelectedRaceId("ALL");
                       setRaceNoFilter("ALL");
@@ -977,51 +1020,20 @@ function RatingEngineContent() {
                     }
                     setSelectedHorseId(null);
                   }}
-                  className="appearance-none h-9 pl-3 pr-8 bg-[#EFF6FF] border border-blue-300 rounded-lg text-xs font-bold text-[#12306B] focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer max-w-[230px] truncate"
-                >
-                  <option value="ALL">
-                    All Races ({totalMatchingHorses} horses)
-                  </option>
-                  {races.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      Race {r.raceNo} ({r.venue} · {r.raceDateFormatted || r.raceDate} · {r.category} · {r.distance}m · {r.runnersCount} runners)
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-6 pointer-events-none" />
+                  ariaLabel="SELECT RACE"
+                  buttonClassName="h-9 px-3 max-w-[230px]"
+                  menuMinWidth={340}
+                  options={[
+                    { value: "ALL", label: `All Races (${totalMatchingHorses} horses)` },
+                    ...races.map((r) => ({
+                      value: String(r.id),
+                      label: `Race ${r.raceNo} (${r.venue} · ${r.raceDateFormatted || r.raceDate} · ${r.category} · ${r.distance}m · ${r.runnersCount} runners)`,
+                    })),
+                  ]}
+                />
               </div>
             )}
           </div>
-
-          {/* Race Status Badge */}
-          {currentRace && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600">
-                {selectedRaceId === "ALL" || raceNoFilter === "ALL"
-                  ? "All Races View"
-                  : `${currentRace.venue} · Race ${currentRace.raceNo} · ${currentRace.category} · ${currentRace.distance}m · ${currentRace.raceType}`}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border ${
-                  isRaceReviewed
-                    ? "bg-slate-100 text-slate-700 border-slate-300"
-                    : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                }`}
-              >
-                {isRaceReviewed ? (
-                  <>
-                    <Lock className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Reviewed (Locked)</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>Awaiting Review</span>
-                  </>
-                )}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 
@@ -1042,6 +1054,7 @@ function RatingEngineContent() {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <TableUpdatedBadge refreshing={refreshing} updatedAt={lastUpdatedAt} />
             {currentHorses.length === 0 ? (
               <button
                 type="button"
@@ -1052,14 +1065,24 @@ function RatingEngineContent() {
                 <span>Download Excel</span>
               </button>
             ) : (
-              <a
-                href={exportHref}
-                download
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#CBD5E1] text-[#12306B] hover:bg-slate-50 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer select-none"
+              <button
+                type="button"
+                onClick={handleDownloadExcel}
+                disabled={downloadingExcel}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#CBD5E1] text-[#12306B] hover:bg-slate-50 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer select-none disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <Download className="w-3.5 h-3.5 text-[#12306B]" />
-                <span>Download Excel</span>
-              </a>
+                {downloadingExcel ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#12306B]" />
+                    <span>Downloading...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5 text-[#12306B]" />
+                    <span>Download Excel</span>
+                  </>
+                )}
+              </button>
             )}
             {currentHorses.length > 0 && (
               <span className="text-xs font-semibold text-slate-500">
@@ -1069,67 +1092,69 @@ function RatingEngineContent() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[44px]">
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center">
-                  RACE
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center">
-                  PLACE
-                </th>
-                <th className="px-4 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
-                  HORSE
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
-                  RACE TYPE
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
-                  CATEGORY
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
-                  DISTANCE
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
-                  TIMING
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right">
-                  PREVIOUS RATING
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right">
-                  CHANGE
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right">
-                  SUGGESTED RATING
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right">
-                  FINAL RATING
-                </th>
-                <th className="px-4 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
-                  JUSTIFICATION
-                </th>
-                <th className="px-3 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569]">
-                  REPORT REMARKS
-                </th>
-                {canOverride && (
-                  <th className="px-4 py-3 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right">
-                    ACTION
+        <div className="relative z-0">
+          <TableProgressBar active={loading || refreshing} />
+          <div
+            className={`hra-table-scroll relative ${
+              !loading && !error && currentHorses.length >= 5 ? "hra-table-scroll-5rows" : ""
+            }`}
+          >
+            <table className="w-full text-left border-collapse">
+              <thead className="sticky top-0 z-20 bg-[#F1F5F9]">
+                <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[var(--hra-table-header-h)]">
+                  <th className="sticky left-0 z-30 bg-[#F1F5F9] w-[96px] min-w-[96px] px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
+                    RACE
                   </th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EEF2F6]">
-              {loading ? (
-                <tr>
-                  <td colSpan={canOverride ? 14 : 13} className="px-4 py-12 text-center text-xs text-slate-500">
-                    <div className="flex items-center justify-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#12306B]" />
-                      <span>Checking storage &amp; processing current race files...</span>
-                    </div>
-                  </td>
+                  <th className="sticky left-[96px] z-30 bg-[#F1F5F9] w-[64px] min-w-[64px] px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
+                    PLACE
+                  </th>
+                  <th className="sticky left-[160px] z-30 bg-[#F1F5F9] min-w-[165px] px-4 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap shadow-[2px_0_4px_rgba(0,0,0,0.05)]">
+                    HORSE
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
+                    RACE TYPE
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
+                    CATEGORY
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
+                    DISTANCE
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
+                    TIMING
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right whitespace-nowrap">
+                    PREVIOUS RATING
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right whitespace-nowrap">
+                    CHANGE
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right whitespace-nowrap">
+                    SUGGESTED RATING
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right whitespace-nowrap">
+                    FINAL RATING
+                  </th>
+                  <th className="px-4 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
+                    JUSTIFICATION
+                  </th>
+                  <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
+                    REPORT REMARKS
+                  </th>
+                  {canOverride && (
+                    <th className="px-4 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-right whitespace-nowrap">
+                      ACTION
+                    </th>
+                  )}
                 </tr>
-              ) : error ? (
+              </thead>
+              <tbody className="divide-y divide-[#EEF2F6]">
+                {loading ? (
+                  <TableLoadingRows
+                    colSpan={canOverride ? 14 : 13}
+                    rows={3}
+                  />
+                ) : error ? (
                 <tr>
                   <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
                     <p className="text-sm font-semibold text-red-600">{error}</p>
@@ -1171,20 +1196,26 @@ function RatingEngineContent() {
                     <tr
                       key={h.id}
                       onClick={() => setSelectedHorseId(h.id)}
-                      className={`h-[52px] cursor-pointer transition-colors ${
+                      className={`group h-[var(--hra-table-row-h)] cursor-pointer transition-colors ${
                         isSelected ? "bg-[#EFF6FF]" : "hover:bg-[#F8FAFC]"
                       }`}
                     >
-                      <td className="px-3 py-3 text-xs font-bold text-[#12306B] text-center whitespace-nowrap">
+                      <td className={`sticky left-0 z-10 w-[96px] min-w-[96px] px-3 py-1.5 text-xs font-bold text-[#12306B] text-center whitespace-nowrap leading-tight shadow-[1px_0_0_#CBD5E1] ${
+                        isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
+                      }`}>
                         Race {h.raceNo}
                         <span className="block text-[10px] text-slate-400 font-normal">
                           {h.raceDateFormatted || formatDisplayDate(h.raceDate)}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-sm font-bold text-slate-700 text-center whitespace-nowrap tabular-nums">
+                      <td className={`sticky left-[96px] z-10 w-[64px] min-w-[64px] px-3 py-3 text-sm font-bold text-slate-700 text-center whitespace-nowrap tabular-nums shadow-[1px_0_0_#CBD5E1] ${
+                        isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
+                      }`}>
                         {h.placing ?? "—"}
                       </td>
-                      <td className="px-4 py-3 text-sm font-semibold text-slate-900 whitespace-nowrap">
+                      <td className={`sticky left-[160px] z-10 min-w-[165px] px-4 py-3 text-sm font-semibold text-slate-900 whitespace-nowrap shadow-[2px_0_4px_rgba(0,0,0,0.05)] ${
+                        isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
+                      }`}>
                         <span className={isSelected ? "text-[#2563EB]" : ""}>
                           {h.horseName}
                         </span>
@@ -1295,6 +1326,9 @@ function RatingEngineContent() {
             </tbody>
           </table>
         </div>
+        {loading && <TableLoadingOverlay message="Checking storage & processing current race files..." />}
+        </div>
+      </div>
       </div>
 
       {/* 4. "Why this rating" & System Recommendation Steps Card */}

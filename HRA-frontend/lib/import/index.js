@@ -20,6 +20,7 @@ import {
   BWM_POSITIONAL_KEYS,
 } from "./columns.js";
 import { saveRaceExtras, getEntryKey } from "../rating/raceExtras.js";
+import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "../auditLog.js";
 
 export { normalizeHeader, HEADER_ALIASES, matchHeaderKey };
 
@@ -774,6 +775,21 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
         uploadedBy,
       });
 
+      await safeWriteAuditLog({
+        userId: typeof uploadedBy === "number" ? uploadedBy : null,
+        action: AUDIT_ACTIONS.FILE_IMPORT,
+        entity: "HISTORY",
+        entityId: fileName,
+        reason: `Master history imported (${savedCount} entries)`,
+        after: {
+          fileName,
+          fileType: "HISTORY",
+          savedRows: savedCount,
+          fileId: createdUploadedFile.id,
+          source,
+        },
+      });
+
       return {
         success: true,
         fileId: createdUploadedFile.id,
@@ -784,6 +800,21 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
         message: `Master history loaded into Python rating engine (${savedCount.toLocaleString()} historical entries). Model retrained.`,
       };
     } catch (masterErr) {
+      const safeErr = sanitizeAuditErrorMessage(masterErr);
+      await safeWriteAuditLog({
+        userId: typeof uploadedBy === "number" ? uploadedBy : null,
+        action: AUDIT_ACTIONS.ERROR,
+        entity: "Import",
+        entityId: fileName,
+        reason: safeErr,
+        after: {
+          scope: "Storage/ingestion failure",
+          fileName,
+          fileType: "HISTORY",
+          source,
+          message: safeErr,
+        },
+      });
       return {
         success: false,
         savedRows: 0,
@@ -829,6 +860,21 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
       pyData = await pyRes.json().catch(() => ({}));
       if (!pyRes.ok) {
         const errMsg = pyData.detail || pyData.message || `Python backend returned HTTP ${pyRes.status}`;
+        const safeErr = sanitizeAuditErrorMessage(errMsg);
+        await safeWriteAuditLog({
+          userId: typeof uploadedBy === "number" ? uploadedBy : null,
+          action: AUDIT_ACTIONS.ERROR,
+          entity: "Import",
+          entityId: fileName,
+          reason: safeErr,
+          after: {
+            scope: "Storage/ingestion failure",
+            fileName,
+            fileType,
+            source,
+            message: safeErr,
+          },
+        });
         return {
           success: false,
           savedRows: 0,
@@ -839,6 +885,21 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
         };
       }
     } catch (pyErr) {
+      const safeErr = sanitizeAuditErrorMessage(pyErr);
+      await safeWriteAuditLog({
+        userId: typeof uploadedBy === "number" ? uploadedBy : null,
+        action: AUDIT_ACTIONS.ERROR,
+        entity: "Import",
+        entityId: fileName,
+        reason: safeErr,
+        after: {
+          scope: "Storage/ingestion failure",
+          fileName,
+          fileType,
+          source,
+          message: safeErr,
+        },
+      });
       return {
         success: false,
         savedRows: 0,
@@ -860,6 +921,22 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
 
     const eventsLoaded = Number(pyData.report_events_loaded ?? 0);
     const storedFile = pyData.stored_file || fileName;
+
+    await safeWriteAuditLog({
+      userId: typeof uploadedBy === "number" ? uploadedBy : null,
+      action: AUDIT_ACTIONS.FILE_IMPORT,
+      entity: fileType,
+      entityId: fileName,
+      reason: `Imported ${fileType} report (${eventsLoaded} events)`,
+      after: {
+        fileName,
+        fileType,
+        storedFile,
+        savedRows: eventsLoaded,
+        fileId: createdUploadedFile.id,
+        source,
+      },
+    });
 
     return {
       success: true,
@@ -885,6 +962,21 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
       parsedResult = await parseExcelRows(buffer, fileType, fileName);
     }
   } catch (parseErr) {
+    const safeErr = sanitizeAuditErrorMessage(parseErr);
+    await safeWriteAuditLog({
+      userId: typeof uploadedBy === "number" ? uploadedBy : null,
+      action: AUDIT_ACTIONS.ERROR,
+      entity: "Import",
+      entityId: fileName,
+      reason: safeErr,
+      after: {
+        scope: "Storage/ingestion failure",
+        fileName,
+        fileType,
+        source,
+        message: safeErr,
+      },
+    });
     return {
       success: false,
       savedRows: 0,
@@ -1455,6 +1547,21 @@ export async function importFile({ fileName, buffer, fileType, uploadedBy, sourc
 
   const tSaved = Date.now();
   console.log(`⏱️ [IMPORT:${fileType}] Saved to database in ${tSaved - tValidated}ms`);
+
+  await safeWriteAuditLog({
+    userId: typeof uploadedBy === "number" ? uploadedBy : null,
+    action: AUDIT_ACTIONS.FILE_IMPORT,
+    entity: fileType,
+    entityId: fileName,
+    reason: `Imported ${fileType} file (${savedRowsCount} row(s))`,
+    after: {
+      fileName,
+      fileType,
+      savedRows: savedRowsCount,
+      fileId: createdUploadedFile?.id ?? null,
+      source,
+    },
+  });
 
   // Automatically calculate ratings whenever Current Race or report data is imported
   let ratedCount = 0;

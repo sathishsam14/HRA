@@ -66,7 +66,7 @@ export async function GET(request) {
         decision: true,
       },
       orderBy: [
-        { race: { raceDate: "desc" } },
+        { race: { raceDate: "asc" } },
         { race: { raceNo: "asc" } },
         { placing: "asc" },
       ],
@@ -128,6 +128,34 @@ export async function GET(request) {
       getPythonApiUrl()
     );
 
+    const parseSortDateMs = (val) => {
+      if (!val || val === "—") return Number.MAX_SAFE_INTEGER;
+      if (val instanceof Date) {
+        return isNaN(val.getTime()) ? Number.MAX_SAFE_INTEGER : val.getTime();
+      }
+      const str = String(val).trim();
+      const iso = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (iso) {
+        return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+      }
+      const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (dmy) {
+        return Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+      }
+      const parsed = Date.parse(str);
+      return isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
+    };
+
+    const parseSortNum = (val) => {
+      if (val === null || val === undefined || val === "" || val === "—") {
+        return Number.MAX_SAFE_INTEGER;
+      }
+      const n = Number(val);
+      return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+    };
+
+    const exportRows = [];
+
     for (const e of entries) {
       const r = e.race;
       const h = e.horse;
@@ -141,37 +169,43 @@ export async function GET(request) {
       const finalRating = decision ? decision.finalRating : (rating?.recommendedRating ?? h.currentRating ?? null);
       const reasonExplanation = decision?.overrideReason || (Array.isArray(rating?.reasons) ? rating.reasons.join("; ") : (rating?.reasons || "—"));
 
-      sheet.addRow({
-        venue: r.venue || "—",
-        raceDate: r.raceDate.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }),
-        raceSeason: r.season || "—",
-        raceType: r.raceType || "—",
-        raceCategory: r.category || "—",
-        raceNo: r.raceNo,
-        cardNo: r.cardNo !== null ? r.cardNo : "—",
-        distance: r.distance ? `${r.distance} m` : "—",
-        currentRating: finalRating !== null ? finalRating : (h.currentRating !== null ? h.currentRating : "—"),
-        horseName: h.name || "—",
-        horseWeight: e.horseWeight !== null ? `${e.horseWeight} kg` : "—",
-        shoes: e.shoes || "—",
-        startGate: e.startGate !== null ? e.startGate : "—",
-        weightDeclare: e.weightDeclare !== null ? `${e.weightDeclare} kg` : "—",
-        jockey: e.jockey || "—",
-        weightCarried: e.weightCarried !== null ? `${e.weightCarried} kg` : "—",
-        placing: e.placing !== null ? e.placing : "—",
-        timing: e.timing || "—",
-        verdict: e.verdict || "—",
-        trainer: e.trainer || h.trainer || "—",
-        penetrometer: e.penetrometer !== null ? e.penetrometer : "—",
-        railing: e.railing || "—",
-        starterReport: pyRemarks.starterRemark || "—",
-        veterinaryReport: pyRemarks.veterinaryRemark || "—",
-        incidentReport: pyRemarks.incidentOnlyRemark || "—",
-        stipeReport: pyRemarks.stipeRemark || "—",
-        status: decision ? (decision.overridden ? "OVERRIDDEN" : "RATED") : (rating ? rating.status : "REVIEWED"),
-        override: decision ? (decision.overridden ? "Yes" : "No") : "No",
-        finalChange: finalChange !== null ? (finalChange > 0 ? `+${finalChange}` : String(finalChange)) : "—",
-        reasonExplanation: reasonExplanation || "Approved recommendation",
+      exportRows.push({
+        sortDateMs: parseSortDateMs(r.raceDate),
+        sortRaceNo: parseSortNum(r.raceNo),
+        sortPlacing: parseSortNum(e.placing),
+        seq: exportRows.length,
+        rowData: {
+          venue: r.venue || "—",
+          raceDate: r.raceDate.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }),
+          raceSeason: r.season || "—",
+          raceType: r.raceType || "—",
+          raceCategory: r.category || "—",
+          raceNo: r.raceNo,
+          cardNo: r.cardNo !== null ? r.cardNo : "—",
+          distance: r.distance ? `${r.distance} m` : "—",
+          currentRating: finalRating !== null ? finalRating : (h.currentRating !== null ? h.currentRating : "—"),
+          horseName: h.name || "—",
+          horseWeight: e.horseWeight !== null ? `${e.horseWeight} kg` : "—",
+          shoes: e.shoes || "—",
+          startGate: e.startGate !== null ? e.startGate : "—",
+          weightDeclare: e.weightDeclare !== null ? `${e.weightDeclare} kg` : "—",
+          jockey: e.jockey || "—",
+          weightCarried: e.weightCarried !== null ? `${e.weightCarried} kg` : "—",
+          placing: e.placing !== null ? e.placing : "—",
+          timing: e.timing || "—",
+          verdict: e.verdict || "—",
+          trainer: e.trainer || h.trainer || "—",
+          penetrometer: e.penetrometer !== null ? e.penetrometer : "—",
+          railing: e.railing || "—",
+          starterReport: pyRemarks.starterRemark || "—",
+          veterinaryReport: pyRemarks.veterinaryRemark || "—",
+          incidentReport: pyRemarks.incidentOnlyRemark || "—",
+          stipeReport: pyRemarks.stipeRemark || "—",
+          status: decision ? (decision.overridden ? "OVERRIDDEN" : "RATED") : (rating ? rating.status : "REVIEWED"),
+          override: decision ? (decision.overridden ? "Yes" : "No") : "No",
+          finalChange: finalChange !== null ? (finalChange > 0 ? `+${finalChange}` : String(finalChange)) : "—",
+          reasonExplanation: reasonExplanation || "Approved recommendation",
+        },
       });
     }
 
@@ -205,43 +239,62 @@ export async function GET(request) {
             const mrDateFormatted = mrDateObj && !isNaN(mrDateObj.getTime())
               ? mrDateObj.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" })
               : (mr.raceDateFormatted || mr.raceDate);
-            sheet.addRow({
-              venue: mr.venue,
-              raceDate: mrDateFormatted,
-              raceSeason: mr.raceSeason,
-              raceType: mr.raceType,
-              raceCategory: mr.raceCategory,
-              raceNo: mr.raceNo,
-              cardNo: mr.cardNo,
-              distance: mr.distance,
-              currentRating: mr.currentRating,
-              horseName: mr.horseName,
-              horseWeight: mr.horseWeight,
-              shoes: mr.shoes,
-              startGate: mr.startGate,
-              weightDeclare: mr.weightDeclare,
-              jockey: mr.jockey,
-              weightCarried: mr.weightCarried,
-              placing: mr.placing,
-              timing: mr.timing,
-              verdict: mr.verdict,
-              trainer: mr.trainer,
-              penetrometer: mr.penetrometer,
-              railing: mr.railing,
-              starterReport: mr.starterReport,
-              veterinaryReport: mr.veterinaryReport,
-              incidentReport: mr.incidentReport,
-              stipeReport: mr.stipeReport || "—",
-              status: mr.status,
-              override: mr.override,
-              finalChange: mr.finalChange,
-              reasonExplanation: mr.reasonExplanation,
+            exportRows.push({
+              sortDateMs: parseSortDateMs(mr.raceDate || mr.raceDateFormatted),
+              sortRaceNo: parseSortNum(mr.raceNo),
+              sortPlacing: parseSortNum(mr.placing),
+              seq: exportRows.length,
+              rowData: {
+                venue: mr.venue,
+                raceDate: mrDateFormatted,
+                raceSeason: mr.raceSeason,
+                raceType: mr.raceType,
+                raceCategory: mr.raceCategory,
+                raceNo: mr.raceNo,
+                cardNo: mr.cardNo,
+                distance: mr.distance,
+                currentRating: mr.currentRating,
+                horseName: mr.horseName,
+                horseWeight: mr.horseWeight,
+                shoes: mr.shoes,
+                startGate: mr.startGate,
+                weightDeclare: mr.weightDeclare,
+                jockey: mr.jockey,
+                weightCarried: mr.weightCarried,
+                placing: mr.placing,
+                timing: mr.timing,
+                verdict: mr.verdict,
+                trainer: mr.trainer,
+                penetrometer: mr.penetrometer,
+                railing: mr.railing,
+                starterReport: mr.starterReport,
+                veterinaryReport: mr.veterinaryReport,
+                incidentReport: mr.incidentReport,
+                stipeReport: mr.stipeReport || "—",
+                status: mr.status,
+                override: mr.override,
+                finalChange: mr.finalChange,
+                reasonExplanation: mr.reasonExplanation,
+              },
             });
           }
         }
       }
     } catch (err) {
       console.warn("Could not fetch master BSM records for MIS export:", err.message);
+    }
+
+    // Sort export rows chronologically (oldest year/date -> most recent year/date)
+    exportRows.sort(
+      (a, b) =>
+        a.sortDateMs - b.sortDateMs ||
+        a.sortRaceNo - b.sortRaceNo ||
+        a.sortPlacing - b.sortPlacing ||
+        a.seq - b.seq
+    );
+
+    for (const item of exportRows) {
+      sheet.addRow(item.rowData);
     }
 
     const buffer = await workbook.xlsx.writeBuffer();
