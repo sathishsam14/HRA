@@ -5,6 +5,7 @@
 import { NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 import { ROLES, getRoutePermission } from "./lib/permissions.js";
+import { buildRedirectUrl } from "./lib/origin.js";
 
 const SESSION_COOKIE_NAME = "hra_session";
 
@@ -47,7 +48,7 @@ export async function middleware(request) {
   if (pathname === "/login") {
     // If user is already authenticated with a valid session, redirect to /dashboard
     if (session) {
-      return NextResponse.redirect(new URL("/dashboard", request.url));
+      return NextResponse.redirect(buildRedirectUrl("/dashboard", request));
     }
     return NextResponse.next();
   }
@@ -62,7 +63,7 @@ export async function middleware(request) {
       );
     }
     // If page request, redirect to /login
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = buildRedirectUrl("/login", request);
     loginUrl.searchParams.set("from", pathname);
     return NextResponse.redirect(loginUrl);
   }
@@ -92,12 +93,12 @@ export async function middleware(request) {
         { status: 403 }
       );
     }
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+    return NextResponse.redirect(buildRedirectUrl("/dashboard", request));
   }
 
   // Root path / redirects to /dashboard when authenticated
   if (pathname === "/") {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+    return NextResponse.redirect(buildRedirectUrl("/dashboard", request));
   }
 
   return NextResponse.next();
