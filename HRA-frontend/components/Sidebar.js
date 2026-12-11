@@ -1,13 +1,15 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Cpu,
   BarChart3,
   History,
   LogOut,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, formatRoleLabel, ROLES } from "@/lib/permissions";
@@ -40,20 +42,45 @@ const MENU_ITEMS = [
   },
 ];
 
-export default function Sidebar() {
+export default function Sidebar({ isOpen = false, onClose }) {
   const pathname = usePathname();
-  const router = useRouter();
   const { user, logout } = useAuth();
+
+  useEffect(() => {
+    onClose?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 
   const handleLogout = async () => {
     await logout();
   };
 
   return (
-    <aside className="w-[240px] flex-shrink-0 bg-[#12306B] text-white flex flex-col min-h-screen z-30">
-      {/* Top Logo Section */}
-      <div className="pt-6 px-6 pb-6 flex flex-col items-center border-b border-white/10">
-        <div className="w-12 h-12 rounded-lg bg-white p-1.5 flex items-center justify-center shadow-xs">
+    <>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/40 xl:hidden"
+          onClick={() => onClose?.()}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-[240px] flex-shrink-0 bg-[#12306B] text-white flex flex-col min-h-screen transition-transform duration-200 ease-out xl:static xl:z-30 xl:translate-x-0 xl:transition-none ${
+          isOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <div className="relative pt-6 px-6 pb-6 flex flex-col items-center border-b border-white/10">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close navigation menu"
+              className="xl:hidden absolute top-2 right-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
+          <div className="w-12 h-12 rounded-lg bg-white p-1.5 flex items-center justify-center shadow-xs">
           <img
             src="/logo.png"
             alt="Bangalore Turf Club"
@@ -76,6 +103,7 @@ export default function Sidebar() {
             <Link
               key={item.href}
               href={item.href}
+              onClick={() => onClose?.()}
               className={`relative flex items-center gap-3.5 px-6 h-[44px] text-sm font-normal transition-colors ${
                 isActive
                   ? "bg-white/10 text-white font-medium"
@@ -114,12 +142,13 @@ export default function Sidebar() {
 
         <button
           onClick={handleLogout}
-          className="w-full h-[36px] mt-2 flex items-center justify-center gap-2 rounded border border-white/20 text-xs text-white/90 hover:bg-white/10 transition-colors font-medium cursor-pointer"
+          className="w-full h-[44px] xl:h-[36px] mt-2 flex items-center justify-center gap-2 rounded border border-white/20 text-xs text-white/90 hover:bg-white/10 transition-colors font-medium cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
           <span>Logout</span>
         </button>
       </div>
     </aside>
+    </>
   );
 }
