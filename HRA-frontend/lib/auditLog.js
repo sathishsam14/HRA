@@ -33,7 +33,7 @@ export const ACTION_FILTER_OPTIONS = [
   { value: AUDIT_ACTIONS.ERROR, label: "Error" },
 ];
 
-export const AUDIT_ACTION_LABELS = {
+const AUDIT_ACTION_LABELS = {
   LOGIN: "Login",
   LOGIN_SUCCESS: "Login",
   LOGIN_FAILED: "Failed login",
@@ -157,11 +157,11 @@ export async function safeWriteAuditLog(entry, client = db) {
   }
 }
 
-export function getAuditActionLabel(action) {
+function getAuditActionLabel(action) {
   return AUDIT_ACTION_LABELS[action] || String(action || "—").replace(/_/g, " ");
 }
 
-export function getAuditResult(action, log = null) {
+function getAuditResult(action, log = null) {
   if (action === AUDIT_ACTIONS.ERROR || action === AUDIT_ACTIONS.LOGIN_FAILED) {
     return "Failed";
   }

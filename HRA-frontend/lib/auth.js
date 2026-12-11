@@ -27,16 +27,6 @@ function getSecretKey() {
 }
 
 /**
- * Hashes a plaintext password with bcryptjs.
- */
-export async function hashPassword(plaintext) {
-  if (!plaintext || typeof plaintext !== "string") {
-    throw new Error("Invalid password provided for hashing");
-  }
-  return bcrypt.hash(plaintext, 10);
-}
-
-/**
  * Compares plaintext password against bcrypt hash.
  */
 export async function verifyPassword(plaintext, hash) {
@@ -68,7 +58,7 @@ export async function createSessionToken(payload) {
 /**
  * Verifies a signed JWT session token. Returns payload or null if invalid/expired.
  */
-export async function verifySessionToken(token) {
+async function verifySessionToken(token) {
   if (!token) return null;
   try {
     const secret = getSecretKey();
@@ -129,28 +119,6 @@ export async function requireRole(allowedRoles, session = null) {
 
   if (!roleList.includes(currentSession.role)) {
     const err = new Error(`Forbidden: Role '${currentSession.role}' does not have required permissions`);
-    err.status = 403;
-    throw err;
-  }
-
-  return currentSession;
-}
-
-/**
- * Specifically enforces that MANAGER cannot perform any write operation.
- * "Manager is read-only. Every write API (upload, decision, submit) must reject MANAGER on the server, not only hide the buttons."
- */
-export async function assertWritePermission(session = null) {
-  const currentSession = session || (await getSession());
-
-  if (!currentSession) {
-    const err = new Error("Authentication required");
-    err.status = 401;
-    throw err;
-  }
-
-  if (currentSession.role === ROLES.MANAGER) {
-    const err = new Error("Forbidden: Manager role is read-only and cannot perform write operations");
     err.status = 403;
     throw err;
   }

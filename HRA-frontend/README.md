@@ -10,33 +10,32 @@ Modern AI and rules-assisted rating recommender system for the Bangalore Turf Cl
                   │   - Dashboard & KPIs        │
                   │   - Rating Engine & Review  │
                   │   - MIS Reporting           │
-                  │   - Single-Column Uploads   │
+                  │   - Audit Trail             │
                   └──────────────┬──────────────┘
                                  │ REST APIs
                                  ▼
 ┌─────────────────────────┐               ┌─────────────────────────────────┐
 │ PostgreSQL Database     │               │ Python ML Service (FastAPI)     │
 │   - Races & Entries     │               │   - BTC Hybrid Rating Model     │
-│   - Handicapper Decision│               │   - Master Ingestion & Retrain  │
+│   - Handicapper Decision│               │   - Storage Polling & Ingestion │
 │   - Audit Logs & Users  │               │   - Active Hold-out Validation  │
 └─────────────────────────┘               └─────────────────────────────────┘
 ```
 
 1. **Python ML Service (`HRA-backend/`)**:
    - Owns 100% of the rating calculation and text mining.
-   - Evaluates entrants using the client hybrid model (Rule base + Gradient Boosting + Steward report NLP flags).
-   - Manages the master dataset (`BSM.xlsx`), archives previous versions with timestamps, and retrains upon master upload or handicapper race confirmations.
+   - Polls configured storage (`gdrive`, `ftp`, `ftps`, `sftp`, or `local`) for incoming master, current race, and steward/vet/starter/incidence report files.
+   - Manages the master dataset (`BSM.xlsx`) and the four master Word reports, archives backups before updates, and retrains when master data or confirmed races change.
 2. **Next.js Frontend (`HRA-frontend/`)**:
-   - Dispatches declarations and report remarks to the Python service.
+   - Syncs ingested current-race files from the Python backend into PostgreSQL (no manual upload screen).
    - Enables official handicapper reviews, overrides with justifications, and per-race confirmations.
-   - Presents confirmed decisions in MIS reports.
-   - Unified single-column document upload portal.
+   - Presents confirmed decisions in MIS reports and tracks all system events in the Audit Trail.
 
 ---
 
-## Supported Ingestion File Types
+## Supported Storage Input File Types
 
-The system accepts exactly 6 document types:
+Files arrive automatically via the configured storage folders (`incoming/master`, `incoming/current_race`, `incoming/reports/*`):
 
 1. **Master History (BSM)**: Consolidated historical race records (`.xlsx, .xls`) used to train the rating engine.
 2. **Current Race (BWM)**: Current race day declarations, runner stats, and placings (`.xlsx, .xls`).

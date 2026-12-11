@@ -1,11 +1,11 @@
 "use client";
 
-import React, { Suspense, useState, useEffect, useRef } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
-import { ArrowRight, Upload, FileText, CheckCircle2, Clock, AlertTriangle, Activity } from "lucide-react";
+import { FileText, AlertTriangle, Activity } from "lucide-react";
 import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
 

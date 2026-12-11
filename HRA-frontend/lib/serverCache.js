@@ -12,7 +12,7 @@ let cachedDataVersion = "v_initial";
  * Gets the current data version by checking latest UploadedFile and Decision in DB.
  * Memoized for 1.5 seconds to prevent DB overhead on concurrent requests.
  */
-export async function getDataVersion() {
+async function getDataVersion() {
   const now = Date.now();
   if (now - lastVersionCheck < 1500 && cachedDataVersion !== "v_initial") {
     return cachedDataVersion;

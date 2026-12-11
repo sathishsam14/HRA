@@ -20,7 +20,6 @@ Updating existing files uses files().update() and moving between folders uses ad
 from __future__ import annotations
 
 import ftplib
-import io
 import json
 import os
 import posixpath

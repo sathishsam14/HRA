@@ -276,7 +276,3 @@ export async function rateMeeting(tx = null, userId = null) {
     results: ratings,
   };
 }
-
-export async function reRateAllOpenRaces(tx = null, userId = null) {
-  return rateMeeting(tx, userId);
-}

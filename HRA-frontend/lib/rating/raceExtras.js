@@ -58,7 +58,7 @@ export async function saveRaceExtras(fileId, data, client = db) {
  * @param {object} [client]
  * @returns {Promise<object|null>}
  */
-export async function loadRaceExtras(fileId, client = db) {
+async function loadRaceExtras(fileId, client = db) {
   try {
     const row = await client.auditLog.findFirst({
       where: {
@@ -122,7 +122,7 @@ export async function loadRaceExtrasLookup(client = db) {
  * @param {object} [client]
  * @returns {Promise<object|null>} { currat, weightcd, timing, placing }
  */
-export async function findRaceExtraEntry({ raceDate, raceNo, horseName }, client = db) {
+async function findRaceExtraEntry({ raceDate, raceNo, horseName }, client = db) {
   const lookup = await loadRaceExtrasLookup(client);
   return lookup({ raceDate, raceNo, horseName });
 }

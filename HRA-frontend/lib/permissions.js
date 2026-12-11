@@ -8,9 +8,9 @@ export const ROLES = {
   MANAGER: "MANAGER",
 };
 
-export const ALL_ROLES = [ROLES.ADMIN, ROLES.HANDICAPPER, ROLES.MANAGER];
+const ALL_ROLES = [ROLES.ADMIN, ROLES.HANDICAPPER, ROLES.MANAGER];
 
-export const ROLE_LABELS = {
+const ROLE_LABELS = {
   [ROLES.ADMIN]: "Admin",
   [ROLES.HANDICAPPER]: "Handicapper",
   [ROLES.MANAGER]: "Manager",
@@ -35,7 +35,7 @@ export const PERMISSIONS = {
  * Central route permission table for API routes and protected pages.
  * Each entry maps an exact path (or prefix) to allowed roles and permission key.
  */
-export const ROUTE_PERMISSIONS = [
+const ROUTE_PERMISSIONS = [
   { path: "/api/admin", roles: PERMISSIONS.MANAGE_USERS_SETTINGS, permission: "MANAGE_USERS_SETTINGS" },
   { path: "/api/rating-engine/override", roles: PERMISSIONS.OVERRIDE_RATING, permission: "OVERRIDE_RATING" },
   { path: "/api/rating-engine/submit", roles: PERMISSIONS.SUBMIT_RACE, permission: "SUBMIT_RACE" },
@@ -80,15 +80,6 @@ export function getRoutePermission(pathname) {
     }
   }
   return best;
-}
-
-/**
- * Checks whether a role is allowed for the given pathname.
- */
-export function isRoleAllowedForRoute(role, pathname) {
-  const rule = getRoutePermission(pathname);
-  if (!rule) return Boolean(role);
-  return Boolean(role && rule.roles.includes(role));
 }
 
 /**

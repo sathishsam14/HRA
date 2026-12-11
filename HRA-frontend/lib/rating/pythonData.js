@@ -50,7 +50,7 @@ export async function fetchReportEvidenceMap(horseNames, pythonApiUrl, raceDates
 /**
  * Filters report events to those dated on or before raceDateStr, up to 12 months (365 days) back.
  */
-export function getHorseReportEventsInWindow(events, raceDateStr) {
+function getHorseReportEventsInWindow(events, raceDateStr) {
   if (!Array.isArray(events) || events.length === 0 || !raceDateStr) return [];
   const raceDt = new Date(`${String(raceDateStr).slice(0, 10)}T00:00:00Z`);
   if (isNaN(raceDt.getTime())) return [];

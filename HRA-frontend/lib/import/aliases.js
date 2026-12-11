@@ -10,7 +10,7 @@ import {
   BWM_POSITIONAL_KEYS,
 } from "./columns.js";
 
-export function normalizeHeader(h) {
+function normalizeHeader(h) {
   return String(h ?? "")
     .trim()
     .toLowerCase()
@@ -87,7 +87,7 @@ function buildHeaderAliases() {
   return aliases;
 }
 
-export const HEADER_ALIASES = buildHeaderAliases();
+const HEADER_ALIASES = buildHeaderAliases();
 
 export function matchHeaderKey(rawHeader) {
   const norm = normalizeHeader(rawHeader);

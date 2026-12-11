@@ -114,9 +114,6 @@ def _master_sync_meta_path() -> str:
 MASTER_DIR = _data_dir()
 ARCHIVE_DIR = _archive_dir()
 DEFAULT_BSM_PATH = _default_bsm_path()
-MASTER_REPORTS_DIR = _master_reports_dir()
-STAGED_REPORTS_DIR = _staged_reports_dir()
-STAGED_RACE_DIR = _staged_race_dir()
 
 # Canonical filenames inside storage master/ folder and local master_reports/
 MASTER_REPORT_CANONICAL: Dict[str, str] = {

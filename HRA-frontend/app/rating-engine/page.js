@@ -1,7 +1,6 @@
 "use client";
 
-import React, { Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
-import Link from "next/link";
+import { Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";

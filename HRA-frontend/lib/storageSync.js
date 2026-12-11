@@ -44,7 +44,7 @@ export function resetStorageFetchCooldown() {
   lastStorageErrAt = 0;
 }
 
-export async function applyBackendPendingItemsToDb(items, userId = null) {
+async function applyBackendPendingItemsToDb(items, userId = null) {
   if (!Array.isArray(items) || items.length === 0) {
     return { acks: [], dbResults: [] };
   }
@@ -209,7 +209,7 @@ export async function applyBackendPendingItemsToDb(items, userId = null) {
   return { acks, dbResults };
 }
 
-export async function acknowledgeBackendSync(pythonUrl, acks) {
+async function acknowledgeBackendSync(pythonUrl, acks) {
   if (!Array.isArray(acks) || acks.length === 0) return;
   try {
     await fetch(`${pythonUrl}/api/storage/ack-sync`, {

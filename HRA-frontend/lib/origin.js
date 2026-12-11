@@ -7,7 +7,7 @@ function firstHeaderValue(headers, name) {
   return String(raw).split(",")[0].trim();
 }
 
-export function getRequestOrigin(request) {
+function getRequestOrigin(request) {
   const baseUrl = new URL(request.url);
   const host =
     firstHeaderValue(request?.headers, "x-forwarded-host") ||
