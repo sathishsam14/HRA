@@ -96,19 +96,17 @@ npx prisma migrate deploy
 npx prisma generate
 ```
 
-Seed initial users and reference keywords (`seed.js` and `seed-users.js` are safe to run multiple times via `upsert`):
+Seed initial RBAC users (`seed-users.js` is safe to run multiple times via `upsert`):
 
 ```bash
 # UAT
 cd /opt/hra/uat/HRA-frontend
 set -a; source /etc/hra/uat.frontend.env; set +a
-npm run seed
 npm run seed:users
 
 # PROD
 cd /opt/hra/prod/HRA-frontend
 set -a; source /etc/hra/prod.frontend.env; set +a
-npm run seed
 npm run seed:users
 ```
 
