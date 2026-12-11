@@ -24,7 +24,7 @@ Modern AI and rules-assisted rating recommender system for the Bangalore Turf Cl
 
 1. **Python ML Service (`HRA-backend/`)**:
    - Owns 100% of the rating calculation and text mining.
-   - Polls configured storage (`gdrive`, `ftp`, `ftps`, `sftp`, or `local`) for incoming master, current race, and steward/vet/starter/incidence report files.
+   - Polls configured storage (`gdrive` or `local`) for incoming master, current race, and steward/vet/starter/incidence report files.
    - Manages the master dataset (`BSM.xlsx`) and the four master Word reports, archives backups before updates, and retrains when master data or confirmed races change.
 2. **Next.js Frontend (`HRA-frontend/`)**:
    - Syncs ingested current-race files from the Python backend into PostgreSQL (no manual upload screen).
