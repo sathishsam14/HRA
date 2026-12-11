@@ -1,13 +1,10 @@
-// lib/origin.js
-// Resolves public request origin from proxy/host headers (Edge-compatible).
-
 function firstHeaderValue(headers, name) {
   const raw = headers?.get?.(name);
   if (!raw) return "";
   return String(raw).split(",")[0].trim();
 }
 
-export function getRequestOrigin(request) {
+function getRequestOrigin(request) {
   const baseUrl = new URL(request.url);
   const host =
     firstHeaderValue(request?.headers, "x-forwarded-host") ||

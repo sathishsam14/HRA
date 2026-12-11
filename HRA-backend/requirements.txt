@@ -11,13 +11,11 @@ pypdf==6.21.4
 olefile==0.47
 google-api-python-client==2.204.0
 google-auth==2.63.4
-paramiko==5.1.0
 
 # Pinned transitive dependencies
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
-bcrypt==5.1.0
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
@@ -31,7 +29,6 @@ googleapis-common-protos==1.76.0
 h11==0.16.0
 httplib2==0.32.1
 idna==3.21
-invoke==3.0.3
 joblib==1.6.0
 lxml==6.2.1
 narwhals==2.31.0
@@ -43,7 +40,6 @@ pyasn1_modules==0.4.2
 pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
-PyNaCl==1.6.2
 pyparsing==3.3.3
 python-dateutil==4.0.0
 requests==2.34.2

@@ -47,7 +47,6 @@ export async function GET(request) {
       const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
       const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize") || "25", 10)));
 
-      // 1. Fetch confirmed REVIEWED entries from PostgreSQL
       const dbEntries = await db.raceEntry.findMany({
         where: {
           race: { status: "REVIEWED" },
@@ -124,7 +123,6 @@ export async function GET(request) {
         };
       });
 
-      // 2. Fetch all master Excel (BSM.xlsx) records from Python backend & deduplicate against dbRows
       let masterRows = [];
       let masterOk = false;
       if (masterRes?.ok && masterRes.data?.success && Array.isArray(masterRes.data.rows)) {
@@ -145,7 +143,6 @@ export async function GET(request) {
 
       const combinedRows = [...dbRows, ...dedupedMasterRows];
 
-      // 3. Build filter options across all MIS records (DB confirmed + BSM master)
       const venues = Array.from(new Set(combinedRows.map((r) => r.venue))).filter((v) => v && v !== "—");
       const dates = Array.from(new Set(combinedRows.map((r) => r.raceDate))).filter((d) => d && d !== "—").sort().reverse();
       const seasons = Array.from(new Set(combinedRows.map((r) => r.raceSeason))).filter((s) => s && s !== "—");
@@ -176,7 +173,6 @@ export async function GET(request) {
         ).filter((c) => c && c !== "—").sort(),
       };
 
-      // 4. Filter combined rows
       const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
       const filtered = combinedRows.filter((r) => {
         if (venue && venue !== "ALL" && r.venue !== venue) return false;

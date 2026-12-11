@@ -1,6 +1,3 @@
-// lib/auth.js
-// Authentication, bcrypt password hashing, signed JWT sessions with jose, and RBAC helpers.
-
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
@@ -26,19 +23,6 @@ function getSecretKey() {
   return new TextEncoder().encode(secret);
 }
 
-/**
- * Hashes a plaintext password with bcryptjs.
- */
-export async function hashPassword(plaintext) {
-  if (!plaintext || typeof plaintext !== "string") {
-    throw new Error("Invalid password provided for hashing");
-  }
-  return bcrypt.hash(plaintext, 10);
-}
-
-/**
- * Compares plaintext password against bcrypt hash.
- */
 export async function verifyPassword(plaintext, hash) {
   if (!plaintext || !hash) return false;
   try {
@@ -48,9 +32,6 @@ export async function verifyPassword(plaintext, hash) {
   }
 }
 
-/**
- * Creates a signed JWT session token with 8 hour expiry.
- */
 export async function createSessionToken(payload) {
   const secret = getSecretKey();
   return new SignJWT({
@@ -65,10 +46,7 @@ export async function createSessionToken(payload) {
     .sign(secret);
 }
 
-/**
- * Verifies a signed JWT session token. Returns payload or null if invalid/expired.
- */
-export async function verifySessionToken(token) {
+async function verifySessionToken(token) {
   if (!token) return null;
   try {
     const secret = getSecretKey();
@@ -79,10 +57,6 @@ export async function verifySessionToken(token) {
   }
 }
 
-/**
- * Retrieves the current user session from Next.js cookies or a custom request.
- * Can be called in Server Components, Route Handlers, or with a custom request/token.
- */
 export async function getSession(reqOrCookies) {
   try {
     let token = null;
@@ -108,14 +82,7 @@ export async function getSession(reqOrCookies) {
   }
 }
 
-/**
- * Enforces role-based access control.
- * Throws an error with .status property (401 or 403) if unauthorized.
- *
- * @param {string|string[]} allowedRoles Single role or array of allowed roles (e.g. ['ADMIN', 'HANDICAPPER'])
- * @param {Object} [session] Optional pre-fetched session. If omitted, fetched via getSession().
- * @returns {Promise<Object>} The authenticated user session payload.
- */
+// Throws with .status (401/403) when unauthorized.
 export async function requireRole(allowedRoles, session = null) {
   const currentSession = session || (await getSession());
 
@@ -129,28 +96,6 @@ export async function requireRole(allowedRoles, session = null) {
 
   if (!roleList.includes(currentSession.role)) {
     const err = new Error(`Forbidden: Role '${currentSession.role}' does not have required permissions`);
-    err.status = 403;
-    throw err;
-  }
-
-  return currentSession;
-}
-
-/**
- * Specifically enforces that MANAGER cannot perform any write operation.
- * "Manager is read-only. Every write API (upload, decision, submit) must reject MANAGER on the server, not only hide the buttons."
- */
-export async function assertWritePermission(session = null) {
-  const currentSession = session || (await getSession());
-
-  if (!currentSession) {
-    const err = new Error("Authentication required");
-    err.status = 401;
-    throw err;
-  }
-
-  if (currentSession.role === ROLES.MANAGER) {
-    const err = new Error("Forbidden: Manager role is read-only and cannot perform write operations");
     err.status = 403;
     throw err;
   }

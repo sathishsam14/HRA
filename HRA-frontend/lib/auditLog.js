@@ -1,6 +1,4 @@
-// lib/auditLog.js
-// Centralized safe AuditLog writer, error sanitizer, and display metadata.
-// Note: AuditLog writes must NEVER break the primary user/system action.
+// Audit writes must never break the main action if logging fails.
 
 import db from "./db.js";
 
@@ -33,7 +31,7 @@ export const ACTION_FILTER_OPTIONS = [
   { value: AUDIT_ACTIONS.ERROR, label: "Error" },
 ];
 
-export const AUDIT_ACTION_LABELS = {
+const AUDIT_ACTION_LABELS = {
   LOGIN: "Login",
   LOGIN_SUCCESS: "Login",
   LOGIN_FAILED: "Failed login",
@@ -50,9 +48,6 @@ export const AUDIT_ACTION_LABELS = {
 const SENSITIVE_KEY_RE =
   /password|passcode|token|secret|api[_-]?key|connection[_-]?string|database[_-]?url|authorization|cookie|private[_-]?key|credential/i;
 
-/**
- * Strips secrets, connection URLs, stack traces, and filesystem paths from error text.
- */
 export function sanitizeAuditErrorMessage(errOrMsg, maxLen = 280) {
   if (!errOrMsg) return "Unexpected error";
   let text =
@@ -98,9 +93,6 @@ export function sanitizeAuditErrorMessage(errOrMsg, maxLen = 280) {
   return text;
 }
 
-/**
- * Recursively scrubs sensitive fields from audit JSON payloads.
- */
 export function sanitizeAuditJson(value, depth = 0) {
   if (value === null || value === undefined) return value;
   if (depth > 5) return "[truncated]";
@@ -127,9 +119,6 @@ export function sanitizeAuditJson(value, depth = 0) {
   return String(value);
 }
 
-/**
- * Writes an AuditLog entry safely. Never throws so the main workflow cannot break.
- */
 export async function safeWriteAuditLog(entry, client = db) {
   try {
     if (!entry || !entry.action) return null;
@@ -157,11 +146,11 @@ export async function safeWriteAuditLog(entry, client = db) {
   }
 }
 
-export function getAuditActionLabel(action) {
+function getAuditActionLabel(action) {
   return AUDIT_ACTION_LABELS[action] || String(action || "—").replace(/_/g, " ");
 }
 
-export function getAuditResult(action, log = null) {
+function getAuditResult(action, log = null) {
   if (action === AUDIT_ACTIONS.ERROR || action === AUDIT_ACTIONS.LOGIN_FAILED) {
     return "Failed";
   }

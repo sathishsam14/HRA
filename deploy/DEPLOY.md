@@ -1,8 +1,8 @@
 # HRA Ubuntu Server Deployment Guide (UAT + PROD on One Host)
 
 Architecture summary:
-- **UAT** (`develop` branch): `/opt/hra/uat`, Web `127.0.0.1:3001`, API `127.0.0.1:8001`, DB `hra_uat`, Nginx `:8081`, FTP root `/hra-uat`
-- **PROD** (`main` branch): `/opt/hra/prod`, Web `127.0.0.1:3000`, API `127.0.0.1:8000`, DB `hra_prod`, Nginx `:80`, FTP root `/hra-prod`
+- **UAT** (`develop` branch): `/opt/hra/uat`, Web `127.0.0.1:3001`, API `127.0.0.1:8001`, DB `hra_uat`, Nginx `:8081`, storage root `/srv/hra/uat`
+- **PROD** (`main` branch): `/opt/hra/prod`, Web `127.0.0.1:3000`, API `127.0.0.1:8000`, DB `hra_prod`, Nginx `:80`, storage root `/srv/hra/prod`
 
 ---
 
@@ -32,9 +32,10 @@ sudo useradd --system --shell /usr/sbin/nologin --create-home --home-dir /home/h
 sudo mkdir -p /opt/hra/uat /opt/hra/prod
 sudo mkdir -p /etc/hra
 sudo mkdir -p /var/lib/hra/uat/data /var/lib/hra/prod/data
+sudo mkdir -p /srv/hra/uat /srv/hra/prod
 sudo mkdir -p /var/backups/hra/uat /var/backups/hra/prod
 
-sudo chown -R hra:hra /opt/hra /var/lib/hra /var/backups/hra
+sudo chown -R hra:hra /opt/hra /var/lib/hra /srv/hra /var/backups/hra
 sudo chmod 750 /etc/hra
 sudo chown root:hra /etc/hra
 ```
@@ -62,7 +63,7 @@ sudo -u hra git clone -b develop <REPO_URL> /opt/hra/uat
 sudo -u hra git clone -b main    <REPO_URL> /opt/hra/prod
 ```
 
-Copy the four example env templates and fill in real secrets (separate `BACKEND_API_KEY`, `SESSION_SECRET`, `DATABASE_URL`, and separate FTP `STORAGE_ROOT` values):
+Copy the four example env templates and fill in real secrets (separate `BACKEND_API_KEY`, `SESSION_SECRET`, `DATABASE_URL`, and separate local `STORAGE_ROOT` values):
 
 ```bash
 sudo cp /opt/hra/prod/deploy/env/uat.backend.env.example  /etc/hra/uat.backend.env
@@ -96,19 +97,17 @@ npx prisma migrate deploy
 npx prisma generate
 ```
 
-Seed initial users and reference keywords (`seed.js` and `seed-users.js` are safe to run multiple times via `upsert`):
+Seed initial RBAC users (`seed-users.js` is safe to run multiple times via `upsert`):
 
 ```bash
 # UAT
 cd /opt/hra/uat/HRA-frontend
 set -a; source /etc/hra/uat.frontend.env; set +a
-npm run seed
 npm run seed:users
 
 # PROD
 cd /opt/hra/prod/HRA-frontend
 set -a; source /etc/hra/prod.frontend.env; set +a
-npm run seed
 npm run seed:users
 ```
 

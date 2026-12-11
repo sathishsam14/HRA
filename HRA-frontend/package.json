@@ -9,9 +9,7 @@
     "lint": "next lint",
     "seed": "node prisma/seed.js",
     "seed:users": "node prisma/seed-users.js",
-    "create-user": "node scripts/create-user.js",
-    "import": "node scripts/import.js",
-    "clear": "node scripts/dev/clear-current-data.js"
+    "create-user": "node scripts/create-user.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
@@ -21,8 +19,7 @@
     "lucide-react": "^0.475.0",
     "next": "^15.1.7",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "xlsx": "^0.18.5"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",

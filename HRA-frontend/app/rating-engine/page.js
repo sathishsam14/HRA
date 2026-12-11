@@ -1,7 +1,6 @@
 "use client";
 
-import React, { Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
-import Link from "next/link";
+import { Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
@@ -682,7 +681,6 @@ function RatingEngineContent() {
     const findReason = (prefix) =>
       reasons.find((r) => typeof r === "string" && r.toLowerCase().startsWith(prefix.toLowerCase()));
 
-    // 1. Handicapper Override
     if (activeHorse.overridden) {
       const plText = pl ? `finished ${pl}${getOrdinal(pl)}` : "ran";
       const reasonNote = activeHorse.overrideReason?.trim()
@@ -693,14 +691,12 @@ function RatingEngineContent() {
       return `${name} ${plText} in an ${runners}-runner ${rType} race${raceContext}. The automated recommendation of ${recRating ?? "—"} pts (${recSign}${recChange ?? 0}) was adjusted by handicapper discretion to ${finalRating ?? "—"} pts (${finalSign}${finalChange ?? 0})${reasonNote}.`;
     }
 
-    // 2. Unplaced / Did not finish
     if (!pl || pl < 1 || activeHorse.ratingStatus === "NOT_RATED") {
       return `${name} did not record an official finishing position in this ${rType} race${raceContext} and was not rated.`;
     }
 
     const plText = `${pl}${getOrdinal(pl)}`;
 
-    // 3. Not eligible (minimum 3 runs)
     if (
       activeHorse.ratingStatus === "NOT_ELIGIBLE" ||
       (activeHorse.previousRuns != null && activeHorse.previousRuns < 3 && pl !== 1)
@@ -708,14 +704,12 @@ function RatingEngineContent() {
       return `${name} finished ${plText} in an ${runners}-runner ${rType} race${raceContext}. The horse is not yet eligible for an official rating adjustment, having completed ${activeHorse.previousRuns ?? 0} previous run(s) against the required minimum of 3.`;
     }
 
-    // 4. Needs Handicapper
     if (activeHorse.ratingStatus === "NEEDS_HANDICAPPER") {
       const stepMsg = reasons[reasons.length - 1] || "";
       const cleanMsg = typeof stepMsg === "string" ? stepMsg.replace(/^Step \d+:\s*/i, "").trim() : "";
       return `${name} finished ${plText} in an ${runners}-runner ${rType} race${raceContext}. Automatic rating requires handicapper review${cleanMsg ? `: ${cleanMsg}` : "."}`;
     }
 
-    // 5. Constant condition
     const constantStep = findReason("Step 4:");
     if (activeHorse.ratingStatus === "UNCHANGED" || constantStep) {
       return `${name} finished ${plText} in an ${runners}-runner ${rType} race${raceContext}. An official constant condition applies, maintaining the rating unchanged at ${curr ?? finalRating} pts.`;
@@ -752,12 +746,10 @@ function RatingEngineContent() {
       (r) => typeof r === "string" && r.includes("decrease limited to")
     );
 
-    // 6. Benchmark position (e.g. 4th place)
     if (ref != null && pl === ref) {
       return `${name} finished ${plText} in an ${runners}-runner ${rType} race${raceContext}. As ${plText} is the designated benchmark reference position, no adjustment was applied, keeping the rating unchanged at ${curr ?? finalRating} pts.`;
     }
 
-    // 7. Race Winner (1st place)
     if (pl === 1) {
       const beatHigher = reasons.some((r) => typeof r === "string" && r.includes("beat a higher-rated horse"));
       const weightAdj = findReason("Step 9:");

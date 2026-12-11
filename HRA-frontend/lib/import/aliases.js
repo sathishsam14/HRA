@@ -1,7 +1,3 @@
-// lib/import/aliases.js
-// Header aliases for Excel imports in HRA (Horse Rating Automation).
-// Uses standard BSM/BWM column names from lib/import/columns.js first, with old names as fallbacks.
-
 import {
   STANDARD_BSM_COLUMNS,
   STANDARD_BWM_COLUMNS,
@@ -10,7 +6,7 @@ import {
   BWM_POSITIONAL_KEYS,
 } from "./columns.js";
 
-export function normalizeHeader(h) {
+function normalizeHeader(h) {
   return String(h ?? "")
     .trim()
     .toLowerCase()
@@ -72,14 +68,10 @@ function buildHeaderAliases() {
     if (!aliases[key].includes(norm)) aliases[key].push(norm);
   };
 
-  // 1. Standard BSM (22) and BWM (21) names first
+  // Standard BSM (22) and BWM (21) names first, then legacy BSM/BWM aliases
   STANDARD_BSM_COLUMNS.forEach((col, i) => addAlias(BSM_POSITIONAL_KEYS[i], col));
   STANDARD_BWM_COLUMNS.forEach((col, i) => addAlias(BWM_POSITIONAL_KEYS[i], col));
-
-  // 2. Old BSM/BWM column names as fallbacks
   OLD_BSM_COLUMNS.forEach((col, i) => addAlias(BSM_POSITIONAL_KEYS[i], col));
-
-  // 3. Additional fallback variants and non-BSM fields
   for (const [key, list] of Object.entries(FALLBACK_ALIASES)) {
     for (const item of list) addAlias(key, item);
   }
@@ -87,7 +79,7 @@ function buildHeaderAliases() {
   return aliases;
 }
 
-export const HEADER_ALIASES = buildHeaderAliases();
+const HEADER_ALIASES = buildHeaderAliases();
 
 export function matchHeaderKey(rawHeader) {
   const norm = normalizeHeader(rawHeader);

@@ -1,7 +1,3 @@
-// app/api/rating-engine/submit/route.js
-// Submits a race review in a single transaction: saves Decision for every horse,
-// writes one AuditLog row per horse, sets Race status to REVIEWED, and updates Horse.currentRating.
-
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
@@ -20,11 +16,9 @@ export async function POST(request) {
   let session = null;
   let race = null;
   try {
-    // 1. Enforce RBAC: HANDICAPPER only
     session = await getSession(request);
     await requireRole(PERMISSIONS.SUBMIT_RACE, session);
 
-    // 2. Parse request
     const body = await request.json().catch(() => ({}));
     const { raceId, decisions } = body;
 
@@ -39,7 +33,6 @@ export async function POST(request) {
       );
     }
 
-    // 3. Fetch Race with entries and existing ratings
     race = await db.race.findUnique({
       where: { id: parseInt(raceId, 10) },
       include: {
@@ -57,8 +50,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Race not found" }, { status: 404 });
     }
 
-    // 4. Double submit protection & immutability:
-    // "After submit the race is read-only everywhere, enforced on the server."
+    // Confirmed races are immutable everywhere
     if (race.status === "REVIEWED") {
       return NextResponse.json(
         { error: "Race is already REVIEWED and cannot be submitted again" },
@@ -71,10 +63,7 @@ export async function POST(request) {
 
     const getRaceExtra = await loadRaceExtrasLookup(db);
 
-    // 5. Pre-validation across all horses:
-    // - Every entry must have an explicit handicapper final decision (no silent fallback to model suggestion)
-    // - NEEDS_HANDICAPPER rows must be decided before submit
-    // - Overrides must have a reason (validated with applyOverride)
+    // Every entrant requires an explicit decision before submit (no silent fallback)
     for (const entry of race.entries) {
       const d = decisionMap.get(entry.id);
       if (!d || d.finalChange === null || d.finalChange === undefined || !Number.isFinite(Number(d.finalChange))) {
@@ -131,7 +120,6 @@ export async function POST(request) {
       }
     }
 
-    // 6. Execute in ONE database transaction
     const pendingOverrideAudits = [];
     let overriddenCount = 0;
     await db.$transaction(async (tx) => {
@@ -145,7 +133,6 @@ export async function POST(request) {
         const overrideReason = overridden ? String(d.overrideReason).trim() : null;
         if (overridden) overriddenCount += 1;
 
-        // A. Save Decision for every horse
         await tx.decision.upsert({
           where: { entryId: entry.id },
           update: {

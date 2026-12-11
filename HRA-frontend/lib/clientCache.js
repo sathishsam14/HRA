@@ -1,12 +1,8 @@
-// lib/clientCache.js
-// Shared in-memory + sessionStorage stale-while-revalidate client cache,
-// scoped per user (id + role) and wiped on logout or user switch.
-
 const memoryCache = new Map();
 const SWR_PREFIX = "hra_swr_";
 const ACTIVE_USER_KEY = "hra_swr_active_user";
 
-export function getUserCacheSignature(user) {
+function getUserCacheSignature(user) {
   if (!user || user.id === undefined || user.id === null || !user.role) {
     return null;
   }
@@ -72,7 +68,7 @@ export function removeCachedEntry(key) {
   }
 }
 
-export function invalidateCacheByPrefix(prefixes) {
+function invalidateCacheByPrefix(prefixes) {
   const list = Array.isArray(prefixes) ? prefixes : [prefixes];
   for (const key of Array.from(memoryCache.keys())) {
     if (list.some((p) => key.startsWith(p))) {

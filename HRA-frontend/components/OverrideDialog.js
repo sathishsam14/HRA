@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { SlidersHorizontal, X, Lock, RotateCcw, Check } from "lucide-react";
+import { useState, useEffect } from "react";
+import { SlidersHorizontal, X, RotateCcw, Check } from "lucide-react";
 import { canPerform } from "@/lib/permissions";
 
 export default function OverrideDialog({

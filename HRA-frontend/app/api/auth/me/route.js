@@ -1,6 +1,3 @@
-// app/api/auth/me/route.js
-// Returns current authenticated user session or null.
-
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 

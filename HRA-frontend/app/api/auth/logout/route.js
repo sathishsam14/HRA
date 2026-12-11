@@ -1,6 +1,3 @@
-// app/api/auth/logout/route.js
-// Destroys user session cookie and logs logout in AuditLog.
-
 import { NextResponse } from "next/server";
 import { getSession, shouldUseSecureCookies, SESSION_COOKIE_NAME } from "@/lib/auth";
 import { safeWriteAuditLog, AUDIT_ACTIONS } from "@/lib/auditLog";

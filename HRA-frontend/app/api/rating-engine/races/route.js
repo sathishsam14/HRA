@@ -69,7 +69,6 @@ export async function GET(request) {
       const distanceFilter = searchParams.get("distance");
       const statusFilter = searchParams.get("status");
 
-      // 1. Fetch distinct filter options across races in DB (default: only OPEN races for current race day)
       const targetStatus = statusFilter && statusFilter !== "ALL" ? statusFilter : "OPEN";
       const allRaces = await db.race.findMany({
         where: statusFilter === "ALL" ? {} : { status: targetStatus },
@@ -94,7 +93,7 @@ export async function GET(request) {
       ).filter(Boolean).sort();
       const raceTypes = Array.from(new Set(allRaces.map((r) => (r.raceType === "TERMS" ? "Terms" : "Handicap")))).filter(Boolean);
 
-      // The race list depends on the chosen date (Requirement 4)
+      // The race list depends on the chosen date
       const racesForDate = dateFilter && dateFilter !== "ALL"
         ? allRaces.filter((r) => r.raceDate.toISOString().slice(0, 10) === dateFilter)
         : allRaces;
@@ -119,7 +118,6 @@ export async function GET(request) {
       };
       const distances = Array.from(new Set(allRaces.map((r) => r.distance))).filter(Boolean).sort((a, b) => a - b);
 
-      // 2. Build where clause
       const where = {};
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
       if (dateFilter && dateFilter !== "ALL") {
@@ -148,7 +146,6 @@ export async function GET(request) {
         where.status = targetStatus;
       }
 
-      // 3. Fetch matching races with full runner details
       const races = await db.race.findMany({
         where,
         take: 200,
@@ -173,7 +170,6 @@ export async function GET(request) {
         ],
       });
 
-      // 4. Fetch Python report evidence, horse history summary, model info, and stale status in parallel
       const getRaceExtra = await loadRaceExtrasLookup();
       const pythonApiUrl = getPythonApiUrl();
       const horseNamesForPython = [];

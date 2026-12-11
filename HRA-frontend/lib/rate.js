@@ -1,16 +1,8 @@
-// lib/rate.js
-// HRA Rating Integration (Bangalore Turf Club)
-// Delegates whole-meeting rating in one call to the Python Machine Learning backend (/api/predict-meeting)
-// and persists Rating records into PostgreSQL for the Next.js frontend.
-
 import { db } from "./db.js";
 import { loadRaceExtrasLookup } from "./rating/raceExtras.js";
 import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
 import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "./auditLog.js";
 
-/**
- * Classifies race category into TERMS or HANDICAP.
- */
 export function raceType(category) {
   const c = String(category ?? "").trim().toUpperCase();
   if (!c) return null;
@@ -20,9 +12,6 @@ export function raceType(category) {
   return "HANDICAP";
 }
 
-/**
- * Validates and applies handicapper override.
- */
 export function applyOverride(result, { finalChange, reason, userId, at = new Date() }) {
   if (!Number.isFinite(finalChange)) throw new Error("Override needs a final rating change");
   if (!reason || !String(reason).trim()) throw new Error("Override needs a reason");
@@ -36,12 +25,7 @@ export function applyOverride(result, { finalChange, reason, userId, at = new Da
   };
 }
 
-/**
- * Rates the entire open meeting (all open races across all dates) in ONE call
- * to /api/predict-meeting, matching the client script's full-meeting feature engineering.
- *
- * @param {object} [tx] Optional Prisma client or transaction
- */
+// Whole-meeting features require rating all open races together in one backend call.
 export async function rateMeeting(tx = null, userId = null) {
   const client = tx || db;
 
@@ -275,8 +259,4 @@ export async function rateMeeting(tx = null, userId = null) {
     entriesRated: ratings.length,
     results: ratings,
   };
-}
-
-export async function reRateAllOpenRaces(tx = null, userId = null) {
-  return rateMeeting(tx, userId);
 }

@@ -1,8 +1,3 @@
-// lib/storageSync.js
-// Server-only helper that pulls pending ingested files from Python (/api/storage/pending-sync),
-// imports RACE rows & file metadata into PostgreSQL, and acknowledges back (/api/storage/ack-sync)
-// so Python moves Current Race files to processed/ only AFTER PostgreSQL confirms rows were saved.
-
 import db from "./db.js";
 import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
 import { importFile } from "./import/index.js";
@@ -44,7 +39,7 @@ export function resetStorageFetchCooldown() {
   lastStorageErrAt = 0;
 }
 
-export async function applyBackendPendingItemsToDb(items, userId = null) {
+async function applyBackendPendingItemsToDb(items, userId = null) {
   if (!Array.isArray(items) || items.length === 0) {
     return { acks: [], dbResults: [] };
   }
@@ -209,7 +204,7 @@ export async function applyBackendPendingItemsToDb(items, userId = null) {
   return { acks, dbResults };
 }
 
-export async function acknowledgeBackendSync(pythonUrl, acks) {
+async function acknowledgeBackendSync(pythonUrl, acks) {
   if (!Array.isArray(acks) || acks.length === 0) return;
   try {
     await fetch(`${pythonUrl}/api/storage/ack-sync`, {
@@ -221,11 +216,7 @@ export async function acknowledgeBackendSync(pythonUrl, acks) {
   } catch {}
 }
 
-/**
- * Triggers Python backend storage fetch (/api/storage/fetch-now), pulls pending items
- * (/api/storage/pending-sync), imports them into PostgreSQL, and acknowledges saved items
- * back to Python. Coalesces concurrent calls safely.
- */
+// Coalesces concurrent calls; acknowledges ack-sync only after Postgres confirms rows saved.
 export async function syncPendingBackendToDb(userId = null, options = {}) {
   if (inFlightSyncPromise) {
     return inFlightSyncPromise;

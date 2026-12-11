@@ -1,6 +1,3 @@
-// app/api/model-info/route.js
-// Server-side proxy for Python backend /api/model-info so the browser never calls the Python service directly.
-
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 

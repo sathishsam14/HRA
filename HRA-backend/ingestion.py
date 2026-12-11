@@ -1,24 +1,9 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
-Folder-Based Storage Ingestion & Validation for HRA-backend.
-=============================================================
-Uses ONLY storage.py (list, download, update, move) across:
-  - incoming/master
-  - incoming/current_race
-  - incoming/reports/{starter,veterinary,incidence,stipe}
-  - master/
-  - processed/
-  - error/
+Folder-based storage ingestion and validation for HRA-backend.
 
-The folder decides the file type; file content is strictly validated; filenames
-never decide the type.
-
-Ephemeral disk guarantees:
-  - Staged day reports stay in incoming/reports/* until Stage 3 merges them into master/.
-    After any disk wipe/restart, staged copies are rebuilt automatically from incoming/reports/*.
-  - Current Race files stay in incoming/current_race/ until PostgreSQL confirms rows were saved
-    via /api/storage/ack-sync, which only then moves them to processed/.
+The folder decides the file type and content is strictly validated.
+Staged reports stay in incoming/reports/* until day end; current race files
+stay in incoming/current_race/ until PostgreSQL acknowledges the DB save.
 """
 
 from __future__ import annotations
@@ -114,9 +99,6 @@ def _master_sync_meta_path() -> str:
 MASTER_DIR = _data_dir()
 ARCHIVE_DIR = _archive_dir()
 DEFAULT_BSM_PATH = _default_bsm_path()
-MASTER_REPORTS_DIR = _master_reports_dir()
-STAGED_REPORTS_DIR = _staged_reports_dir()
-STAGED_RACE_DIR = _staged_race_dir()
 
 # Canonical filenames inside storage master/ folder and local master_reports/
 MASTER_REPORT_CANONICAL: Dict[str, str] = {
@@ -167,10 +149,6 @@ def _read_json(path: str, default: Any) -> Any:
     except Exception:
         return default
 
-
-# ---------------------------------------------------------------------------
-# Pure Content Validators (Folder determines type; file name is ignored)
-# ---------------------------------------------------------------------------
 
 def validate_bsm_content(path: str) -> pd.DataFrame:
     """
@@ -300,10 +278,6 @@ def validate_report_content(docx_path: str) -> List[str]:
         )
     return dates_found
 
-
-# ---------------------------------------------------------------------------
-# Master Storage Sync & Helpers
-# ---------------------------------------------------------------------------
 
 def _local_master_report_path(src: str) -> str:
     return os.path.join(_master_reports_dir(), MASTER_REPORT_CANONICAL[src])
@@ -785,7 +759,7 @@ def run_folder_ingestion(
         pending_by_sha = {p.get("sha256"): p for p in get_pending_db_sync() if p.get("sha256")}
 
         try:
-            # 1. incoming/master (22 columns w/ chgrat)
+            # incoming/master (22 columns including chgrat)
             for item in st.list(FOLDER_INCOMING_MASTER):
                 dl_path = os.path.join(tmp_dir, f"master_{uuid.uuid4().hex}_{item.name}")
                 sha = ""
@@ -861,7 +835,7 @@ def run_folder_ingestion(
                 except Exception as exc:
                     _fail_item(item, "HISTORY", sha, size, str(exc))
 
-            # 2. incoming/reports/{starter,veterinary,incidence,stipe}
+            # incoming/reports/{starter,veterinary,incidence,stipe}
             for src in ("starter", "vet", "incident", "stewards"):
                 folder = FOLDER_INCOMING_REPORTS[src]
                 ft_label = SOURCE_TO_FILETYPE[src]
@@ -1046,9 +1020,7 @@ def run_folder_ingestion(
                     except Exception as exc:
                         _fail_item(item, ft_label, sha, size, str(exc))
 
-            # 3. incoming/current_race (21 columns without chgrat)
-            # EPHEMERAL DISK RULE: Keep file in incoming/current_race/ until ack_pending_db_sync
-            # confirms PostgreSQL saved the rows!
+            # incoming/current_race (21 columns without chgrat; kept until Postgres ack-sync)
             for item in st.list(FOLDER_INCOMING_RACE):
                 dl_path = os.path.join(tmp_dir, f"race_{uuid.uuid4().hex}_{item.name}")
                 sha = ""
@@ -1157,10 +1129,6 @@ def run_folder_ingestion(
             "pending_db_sync": pending_payloads,
         }
 
-
-# ---------------------------------------------------------------------------
-# Stage 3: Master Report Append (on full day confirmation) + No-Report Line
-# ---------------------------------------------------------------------------
 
 NO_REPORT_LINE_TEXT = "No report available for this date"
 NO_REPORT_LINES: Dict[str, str] = {

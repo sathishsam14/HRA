@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/AuthContext";
 import { User, Lock, ArrowRight, Eye, EyeOff, AlertCircle } from "lucide-react";

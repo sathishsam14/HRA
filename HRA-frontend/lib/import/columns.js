@@ -1,6 +1,3 @@
-// lib/import/columns.js
-// Single source of truth for standard BSM (22) and BWM (21) Excel column names.
-
 export const STANDARD_BSM_COLUMNS = [
   "venue",
   "racedate",

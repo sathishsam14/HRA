@@ -1,6 +1,3 @@
-// lib/AuthContext.js
-// Client-side React context for authentication, backed by real server session APIs (/api/auth/login, /api/auth/logout, /api/auth/me).
-
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
@@ -45,9 +42,6 @@ export function AuthProvider({ children }) {
     checkSession();
   }, [checkSession]);
 
-  /**
-   * Logs in against /api/auth/login
-   */
   const login = async (emailOrUsername, password) => {
     try {
       const res = await fetch("/api/auth/login", {
