@@ -222,7 +222,6 @@ function MisContent() {
     const cacheKey = buildUserCacheKey(user, "mis", params.toString());
     if (!cacheKey) return;
 
-    // 1. Check shared SWR client cache first
     let hasCachedData = false;
     if (!forceRefresh && retryAttempt === 0) {
       const cached = getCachedEntry(cacheKey);
@@ -247,7 +246,6 @@ function MisContent() {
       }
     }
 
-    // 2. Fetch fresh data from DB (in background if cache hit, or with top progress + skeletons if cold start)
     if (!hasCachedData && (forceRefresh ? rows.length === 0 : true)) {
       setLoading(true);
     } else if (hasCachedData || forceRefresh) {

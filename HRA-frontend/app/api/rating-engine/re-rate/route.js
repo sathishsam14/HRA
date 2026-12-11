@@ -1,7 +1,3 @@
-// app/api/rating-engine/re-rate/route.js
-// Triggers whole-meeting rating calculation via Python ML backend (/api/predict-meeting),
-// and warns when Generate is used while an earlier race day is not yet fully confirmed.
-
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 

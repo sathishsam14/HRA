@@ -1,6 +1,3 @@
-// lib/origin.js
-// Resolves public request origin from proxy/host headers (Edge-compatible).
-
 function firstHeaderValue(headers, name) {
   const raw = headers?.get?.(name);
   if (!raw) return "";

@@ -1,7 +1,3 @@
-// app/api/dashboard/stats/route.js
-// Fetches live aggregated dashboard statistics, KPI metrics, and recent uploads from PostgreSQL.
-// Cached in-memory with automatic database-version invalidation on new file upload or decisions.
-
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
@@ -44,7 +40,6 @@ export async function GET(request) {
 
     const isAdmin = session?.role === "ADMIN";
     const payload = await getCachedData("dashboard_stats", isAdmin ? "admin" : "viewer", async () => {
-      // 1. KPI Counts
       const [
         racesAwaitingReview,
         racesReviewed,

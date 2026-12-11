@@ -1,6 +1,3 @@
-// lib/import/index.js
-// Current Race (BWM) Excel ingestion engine for HRA.
-
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,8 +36,6 @@ async function upsertUploadedFile(client, { name, size, hash, fileType, status =
     },
   });
 }
-
-// ─── Value Sanitization & Parsing ─────────────────────────────────────────────
 
 function cleanString(val) {
   if (val === null || val === undefined) return null;
@@ -119,8 +114,6 @@ function parseRaceDate(val) {
   return null;
 }
 
-// ─── Horse ID Sequence Generator ──────────────────────────────────────────────
-
 async function getMaxHorseNumber(tx) {
   const lastHorse = await tx.horse.findFirst({
     where: { horseId: { startsWith: "HRS-" } },
@@ -135,8 +128,6 @@ async function getMaxHorseNumber(tx) {
 function formatHorseId(num) {
   return `HRS-${String(num).padStart(6, "0")}`;
 }
-
-// ─── Fast Streaming Shared Strings Extractor ──────────────────────────────────
 
 async function extractSharedStrings(buffer) {
   try {
@@ -165,8 +156,6 @@ async function extractSharedStrings(buffer) {
     return [];
   }
 }
-
-// ─── Fast Workbook Sheets Metadata Extractor ──────────────────────────────────
 
 async function extractWorkbookSheets(buffer) {
   try {
@@ -198,8 +187,6 @@ async function extractWorkbookSheets(buffer) {
     return [];
   }
 }
-
-// ─── Header Selection Helpers ────────────────────────────────────────────────
 
 function detectHeaderMapFromRow(cellValues, fileType) {
   const detected = {};
@@ -262,9 +249,7 @@ function buildRowFromCells(cellValues, headerMap, rowNumber) {
   return hasData ? { rowNumber, data: rowData, raw: rawData } : null;
 }
 
-// ─── Streaming Excel Rows Parser (.xlsx, .xls) ────────────────────────────────
 // Reads only worksheet index 0, matching btc_rating_model.load_bsm/load_bwm.
-
 async function parseExcelRows(buffer, fileType = "RACE", fileName = "") {
   const sharedStrings = await extractSharedStrings(buffer);
   const sheets = await extractWorkbookSheets(buffer);
@@ -396,11 +381,9 @@ async function parseExcelRows(buffer, fileType = "RACE", fileName = "") {
     });
   }
 
-  // 2. Log the sheet name used, the sheets skipped, and the number of data rows read
   const skippedDesc = sheetsSkipped.length > 0 ? sheetsSkipped.join(", ") : "none";
   console.log(`📋 [PARSER:EXCEL] Sheet used: "${sheetNameUsed}". Sheets skipped: [${skippedDesc}]. Data rows read: ${rows.length}.`);
 
-  // 3. If the first sheet has no data rows, fail with a clear message instead of reading another sheet
   if (rows.length === 0) {
     throw new Error(`Validation failed: The first sheet "${sheetNameUsed}" contains no data rows.`);
   }

@@ -1,8 +1,3 @@
-// app/api/rating-engine/export/route.js
-// Exports rated race entrants to Excel with all original current race columns
-// plus Recommended_Change_Rating, New_Rating, Justification, Report_Remarks, Handicapper_Decision.
-// Available to all authenticated roles (Admin, Handicapper, Manager).
-
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import db from "@/lib/db";

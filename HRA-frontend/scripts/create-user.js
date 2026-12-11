@@ -9,7 +9,7 @@ import readline from "node:readline";
 
 const prisma = new PrismaClient();
 
-const VALID_ROLES = ["ADMIN", "HANDICAPPER", "MANAGER", "MANAGER"];
+const VALID_ROLES = ["ADMIN", "HANDICAPPER", "MANAGER"];
 
 function promptPassword(promptText = "Enter password: ") {
   return new Promise((resolve) => {

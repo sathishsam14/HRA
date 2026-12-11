@@ -1,6 +1,3 @@
-// app/api/audit/route.js
-// Read-only Audit Trail API. Newest first. No edit or delete endpoints exist.
-
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";

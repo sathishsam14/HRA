@@ -1,8 +1,3 @@
-// app/api/rating-engine/override/route.js
-// Handles and validates individual handicapper overrides using applyOverride from lib/rate.
-// Persists the Decision and records an immutable AuditLog row immediately so overrides
-// are preserved and visible across all races and in the Audit Trail.
-
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
@@ -36,7 +31,6 @@ export async function POST(request) {
       );
     }
 
-    // Fetch entry with race, horse, and rating
     const entry = await db.raceEntry.findUnique({
       where: { id: parseInt(entryId, 10) },
       include: {
@@ -61,7 +55,6 @@ export async function POST(request) {
     const recChange = entry.rating?.recommendedChange ?? 0;
     const now = new Date();
 
-    // Validate using rating-engine applyOverride function
     const overrideResult = applyOverride(
       {
         horseId: entry.horse.horseId,
@@ -87,9 +80,7 @@ export async function POST(request) {
       : [];
     const engineJustification = engineReasonsArr.join(" · ");
 
-    // Persist Decision and create AuditLog in a transaction
     await db.$transaction(async (tx) => {
-      // 1. Upsert Decision
       await tx.decision.upsert({
         where: { entryId: entry.id },
         update: {
@@ -111,7 +102,6 @@ export async function POST(request) {
         },
       });
 
-      // 2. Append immutable AuditLog row
       await tx.auditLog.create({
         data: {
           action: "OVERRIDE",

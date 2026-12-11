@@ -1,5 +1,4 @@
-# columns.py
-# Single source of truth for standard BSM (22) and BWM (21) Excel column names and fallback aliases.
+"""Standard BSM (22) and BWM (21) Excel column schemas and fallback aliases."""
 
 import re
 from typing import Dict, Tuple

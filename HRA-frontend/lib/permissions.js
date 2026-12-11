@@ -1,6 +1,4 @@
-// lib/permissions.js
-// Single source of truth for Role-Based Access Control (RBAC) across UI, API routes, and middleware.
-// Edge-compatible (no Node.js built-ins or Prisma imports).
+// Edge-compatible RBAC rules (no Node.js built-ins or Prisma imports).
 
 export const ROLES = {
   ADMIN: "ADMIN",
@@ -16,9 +14,6 @@ const ROLE_LABELS = {
   [ROLES.MANAGER]: "Manager",
 };
 
-/**
- * Central permission table mapping each action/feature to the allowed roles.
- */
 export const PERMISSIONS = {
   OVERRIDE_RATING: [ROLES.HANDICAPPER],
   SUBMIT_RACE: [ROLES.HANDICAPPER],
@@ -31,10 +26,6 @@ export const PERMISSIONS = {
   MANAGE_USERS_SETTINGS: [ROLES.ADMIN],
 };
 
-/**
- * Central route permission table for API routes and protected pages.
- * Each entry maps an exact path (or prefix) to allowed roles and permission key.
- */
 const ROUTE_PERMISSIONS = [
   { path: "/api/admin", roles: PERMISSIONS.MANAGE_USERS_SETTINGS, permission: "MANAGE_USERS_SETTINGS" },
   { path: "/api/rating-engine/override", roles: PERMISSIONS.OVERRIDE_RATING, permission: "OVERRIDE_RATING" },
@@ -56,18 +47,12 @@ const ROUTE_PERMISSIONS = [
   { path: "/audit", roles: PERMISSIONS.VIEW_AUDIT, permission: "VIEW_AUDIT" },
 ];
 
-/**
- * Checks whether a role has the given permission key.
- */
 export function canPerform(role, permissionKey) {
   if (!role || !permissionKey) return false;
   const allowed = PERMISSIONS[permissionKey];
   return Array.isArray(allowed) ? allowed.includes(role) : false;
 }
 
-/**
- * Finds the matching ROUTE_PERMISSIONS rule (exact or longest prefix match).
- */
 export function getRoutePermission(pathname) {
   if (!pathname) return null;
   const clean = pathname.endsWith("/") && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
@@ -82,9 +67,6 @@ export function getRoutePermission(pathname) {
   return best;
 }
 
-/**
- * Formats an internal role constant ("MANAGER") as display text ("Manager").
- */
 export function formatRoleLabel(role) {
   if (!role) return "User";
   return ROLE_LABELS[role] || role;

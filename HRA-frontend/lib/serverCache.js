@@ -1,17 +1,10 @@
-// lib/serverCache.js
-// Ultra-fast in-memory cache for Rating Engine, Dashboard, and MIS endpoints.
-// Checks the DB for new file uploads or decisions to invalidate and refresh.
-
 import db from "./db.js";
 
 const memoryCache = new Map();
 let lastVersionCheck = 0;
 let cachedDataVersion = "v_initial";
 
-/**
- * Gets the current data version by checking latest UploadedFile and Decision in DB.
- * Memoized for 1.5 seconds to prevent DB overhead on concurrent requests.
- */
+// Memoized for 1.5s to avoid repeating DB aggregate queries on concurrent requests.
 async function getDataVersion() {
   const now = Date.now();
   if (now - lastVersionCheck < 1500 && cachedDataVersion !== "v_initial") {
@@ -57,9 +50,6 @@ async function getDataVersion() {
   }
 }
 
-/**
- * Retrieves data from memory cache if version matches; otherwise executes fetchFn and caches result.
- */
 export async function getCachedData(namespace, paramsKey, fetchFn) {
   const currentVersion = await getDataVersion();
   const fullKey = `${namespace}::${paramsKey}`;
@@ -85,9 +75,6 @@ export async function getCachedData(namespace, paramsKey, fetchFn) {
   return freshData;
 }
 
-/**
- * Force invalidates the server cache.
- */
 export function invalidateServerCache() {
   memoryCache.clear();
   lastVersionCheck = 0;

@@ -1,15 +1,7 @@
-// lib/rating/raceExtras.js
-// Manages extras storage (currat, weightcd, timing, placing) for current race files
-// in PostgreSQL (AuditLog table, action = "RACE_EXTRAS") instead of local disk.
-// Keyed by race date + race no + horse name: "YYYY-MM-DD_raceNo_HORSE NAME".
-
 import db from "../db.js";
 
 const RACE_EXTRAS_ACTION = "RACE_EXTRAS";
 
-/**
- * Generates key for a race entry: "YYYY-MM-DD_raceNo_HORSE NAME"
- */
 export function getEntryKey(raceDate, raceNo, horseName) {
   let d = raceDate;
   if (d instanceof Date) {
@@ -28,12 +20,6 @@ export function getEntryKey(raceDate, raceNo, horseName) {
   return `${d}_${raceNo}_${cleanHorse}`;
 }
 
-/**
- * Saves race extras for an uploaded file in AuditLog (action = "RACE_EXTRAS").
- * @param {string|number} fileId
- * @param {object} data Map of entryKey -> { currat, weightcd, timing, placing, ... }
- * @param {object} [client] Optional Prisma client or transaction
- */
 export async function saveRaceExtras(fileId, data, client = db) {
   try {
     await client.auditLog.create({
@@ -52,12 +38,6 @@ export async function saveRaceExtras(fileId, data, client = db) {
   }
 }
 
-/**
- * Loads race extras for a specific uploaded file ID from AuditLog.
- * @param {string|number} fileId
- * @param {object} [client]
- * @returns {Promise<object|null>}
- */
 async function loadRaceExtras(fileId, client = db) {
   try {
     const row = await client.auditLog.findFirst({
@@ -75,12 +55,7 @@ async function loadRaceExtras(fileId, client = db) {
   }
 }
 
-/**
- * Loads all saved race extras from AuditLog once per request and returns a fast lookup function.
- * Newest uploads take precedence for any given entry key.
- * @param {object} [client]
- * @returns {Promise<(params: { raceDate: Date|string, raceNo: number, horseName: string }) => object|null>}
- */
+// Newest uploads take precedence when merging saved currat/weightcd/timing/placing extras.
 export async function loadRaceExtrasLookup(client = db) {
   const merged = new Map();
   try {
@@ -113,15 +88,6 @@ export async function loadRaceExtrasLookup(client = db) {
   };
 }
 
-/**
- * Finds the race extras entry matching a given race entry from AuditLog.
- * @param {object} params
- * @param {Date|string} params.raceDate
- * @param {number} params.raceNo
- * @param {string} params.horseName
- * @param {object} [client]
- * @returns {Promise<object|null>} { currat, weightcd, timing, placing }
- */
 async function findRaceExtraEntry({ raceDate, raceNo, horseName }, client = db) {
   const lookup = await loadRaceExtrasLookup(client);
   return lookup({ raceDate, raceNo, horseName });

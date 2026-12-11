@@ -1,6 +1,3 @@
-// app/api/audit/export/route.js
-// Exports filtered Audit Trail to an Excel spreadsheet (.xlsx) with timestamps displayed in IST.
-
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import db from "@/lib/db";

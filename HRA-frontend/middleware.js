@@ -1,7 +1,3 @@
-// middleware.js
-// Next.js Edge-compatible middleware enforcing session authentication
-// on all pages except /login, and server-side read-only enforcement for MANAGER on write APIs.
-
 import { NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 import { ROLES, getRoutePermission } from "./lib/permissions.js";
@@ -18,17 +14,15 @@ function getSecretKey() {
 export async function middleware(request) {
   const { pathname } = request.nextUrl;
 
-  // 1. Always allow Next.js internals and static assets
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api/auth/login") ||
-    pathname.includes(".") || // static files like images (.png, .jpg), favicon.ico
+    pathname.includes(".") ||
     pathname === "/favicon.ico"
   ) {
     return NextResponse.next();
   }
 
-  // 2. Read and verify session token
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   let session = null;
 
@@ -44,31 +38,25 @@ export async function middleware(request) {
     }
   }
 
-  // 3. /login route logic
   if (pathname === "/login") {
-    // If user is already authenticated with a valid session, redirect to /dashboard
     if (session) {
       return NextResponse.redirect(buildRedirectUrl("/dashboard", request));
     }
     return NextResponse.next();
   }
 
-  // 4. Require session for all other pages and API routes
   if (!session) {
-    // If API request, return JSON 401
     if (pathname.startsWith("/api/")) {
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 }
       );
     }
-    // If page request, redirect to /login
     const loginUrl = buildRedirectUrl("/login", request);
     loginUrl.searchParams.set("from", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  // 5. Server-side RBAC enforcement using central permission table (lib/permissions.js)
   const method = request.method.toUpperCase();
   const isWriteMethod = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
 
@@ -96,7 +84,6 @@ export async function middleware(request) {
     return NextResponse.redirect(buildRedirectUrl("/dashboard", request));
   }
 
-  // Root path / redirects to /dashboard when authenticated
   if (pathname === "/") {
     return NextResponse.redirect(buildRedirectUrl("/dashboard", request));
   }

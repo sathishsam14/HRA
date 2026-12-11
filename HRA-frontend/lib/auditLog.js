@@ -1,6 +1,4 @@
-// lib/auditLog.js
-// Centralized safe AuditLog writer, error sanitizer, and display metadata.
-// Note: AuditLog writes must NEVER break the primary user/system action.
+// Audit writes must never break the main action if logging fails.
 
 import db from "./db.js";
 
@@ -50,9 +48,6 @@ const AUDIT_ACTION_LABELS = {
 const SENSITIVE_KEY_RE =
   /password|passcode|token|secret|api[_-]?key|connection[_-]?string|database[_-]?url|authorization|cookie|private[_-]?key|credential/i;
 
-/**
- * Strips secrets, connection URLs, stack traces, and filesystem paths from error text.
- */
 export function sanitizeAuditErrorMessage(errOrMsg, maxLen = 280) {
   if (!errOrMsg) return "Unexpected error";
   let text =
@@ -98,9 +93,6 @@ export function sanitizeAuditErrorMessage(errOrMsg, maxLen = 280) {
   return text;
 }
 
-/**
- * Recursively scrubs sensitive fields from audit JSON payloads.
- */
 export function sanitizeAuditJson(value, depth = 0) {
   if (value === null || value === undefined) return value;
   if (depth > 5) return "[truncated]";
@@ -127,9 +119,6 @@ export function sanitizeAuditJson(value, depth = 0) {
   return String(value);
 }
 
-/**
- * Writes an AuditLog entry safely. Never throws so the main workflow cannot break.
- */
 export async function safeWriteAuditLog(entry, client = db) {
   try {
     if (!entry || !entry.action) return null;

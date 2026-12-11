@@ -1,6 +1,3 @@
-// app/api/mis/export/route.js
-// Exports filtered MIS report data across the 27 statutory columns as a formatted Excel spreadsheet (.xlsx).
-
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 

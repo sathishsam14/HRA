@@ -1,6 +1,3 @@
-// lib/db.js
-// Shared singleton Prisma Client instance for HRA application
-
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = global;

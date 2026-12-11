@@ -1,7 +1,3 @@
-// lib/clientCache.js
-// Shared in-memory + sessionStorage stale-while-revalidate client cache,
-// scoped per user (id + role) and wiped on logout or user switch.
-
 const memoryCache = new Map();
 const SWR_PREFIX = "hra_swr_";
 const ACTIVE_USER_KEY = "hra_swr_active_user";

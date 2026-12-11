@@ -1,11 +1,4 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-HRA Python Backend API
-======================
-Exposes the BTC Hybrid Rating-Change Recommender (Rule + Scikit-Learn + Text Mining)
-as a high-performance REST service for the Next.js frontend.
-"""
+"""HRA Python Backend API exposing the BTC Hybrid Rating-Change Recommender service."""
 
 import os
 import io
@@ -1000,7 +993,7 @@ def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
                 if not os.path.isfile(bsm_path):
                     raise FileNotFoundError(f"Master BSM file not found at {bsm_path}")
 
-                # 1. Backup copy before each append
+                # Back up master before modifying
                 backup_dir = os.path.join(arch_dir, "backups")
                 os.makedirs(backup_dir, exist_ok=True)
                 backup_path = os.path.join(
@@ -1009,7 +1002,7 @@ def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 shutil.copy2(bsm_path, backup_path)
 
-                # 2. Load master workbook and snapshot pre-write SHA-256 of all existing rows
+                # Snapshot pre-write SHA-256 of existing rows to guarantee append-only safety
                 wb = openpyxl.load_workbook(bsm_path, data_only=False)
                 ws = wb.worksheets[0]
                 orig_max_row = ws.max_row
@@ -1076,7 +1069,7 @@ def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
                         "backup_path": backup_path,
                     }
 
-                # 3. Save to temp file, re-open & prove earlier rows 1..orig_max_row are identical
+                # Re-open saved temp file and verify earlier rows 1..orig_max_row remained byte-identical
                 tmp_bsm = os.path.join(data_dir, f".BSM_{uuid.uuid4().hex}.xlsx")
                 try:
                     wb.save(tmp_bsm)
@@ -1100,7 +1093,7 @@ def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
                         "Master BSM verification aborted: earlier rows digest mismatch or unexpected row count."
                     )
 
-                # 4. Upload verified temp file to storage FIRST; only replace local file if upload succeeds
+                # Upload verified temp file to storage first; replace local master only if upload succeeds
                 try:
                     st = get_storage()
                     remote_master = st.find_file(FOLDER_MASTER, "BSM.xlsx")

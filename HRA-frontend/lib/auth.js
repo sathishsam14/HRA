@@ -1,6 +1,3 @@
-// lib/auth.js
-// Authentication, bcrypt password hashing, signed JWT sessions with jose, and RBAC helpers.
-
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
@@ -26,9 +23,6 @@ function getSecretKey() {
   return new TextEncoder().encode(secret);
 }
 
-/**
- * Compares plaintext password against bcrypt hash.
- */
 export async function verifyPassword(plaintext, hash) {
   if (!plaintext || !hash) return false;
   try {
@@ -38,9 +32,6 @@ export async function verifyPassword(plaintext, hash) {
   }
 }
 
-/**
- * Creates a signed JWT session token with 8 hour expiry.
- */
 export async function createSessionToken(payload) {
   const secret = getSecretKey();
   return new SignJWT({
@@ -55,9 +46,6 @@ export async function createSessionToken(payload) {
     .sign(secret);
 }
 
-/**
- * Verifies a signed JWT session token. Returns payload or null if invalid/expired.
- */
 async function verifySessionToken(token) {
   if (!token) return null;
   try {
@@ -69,10 +57,6 @@ async function verifySessionToken(token) {
   }
 }
 
-/**
- * Retrieves the current user session from Next.js cookies or a custom request.
- * Can be called in Server Components, Route Handlers, or with a custom request/token.
- */
 export async function getSession(reqOrCookies) {
   try {
     let token = null;
@@ -98,14 +82,7 @@ export async function getSession(reqOrCookies) {
   }
 }
 
-/**
- * Enforces role-based access control.
- * Throws an error with .status property (401 or 403) if unauthorized.
- *
- * @param {string|string[]} allowedRoles Single role or array of allowed roles (e.g. ['ADMIN', 'HANDICAPPER'])
- * @param {Object} [session] Optional pre-fetched session. If omitted, fetched via getSession().
- * @returns {Promise<Object>} The authenticated user session payload.
- */
+// Throws with .status (401/403) when unauthorized.
 export async function requireRole(allowedRoles, session = null) {
   const currentSession = session || (await getSession());
 

@@ -1,20 +1,8 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
-Unified Storage Layer for HRA-backend.
-======================================
-Supports three storage backends selected purely via environment variables:
-  - STORAGE_BACKEND: gdrive | ftp | ftps | sftp | local
-  - STORAGE_ROOT:    root directory path (local/ftp/sftp) or Google Drive folder ID (gdrive)
+Unified storage layer supporting gdrive, ftp, ftps, sftp, and local via STORAGE_BACKEND.
 
-Exposes only four storage operations across all backends:
-  - list(folder)
-  - download(item, local_dest)
-  - update(target_rel_path, local_src, file_id=None)
-  - move(item, dest_folder, new_name=None)
-
-Google Drive rule: NEVER calls files().create() anywhere (service accounts cannot own files).
-Updating existing files uses files().update() and moving between folders uses addParents/removeParents.
+Google Drive rule: service accounts cannot own files, so files().create() is never used;
+existing files are updated with files().update() and moved via addParents/removeParents.
 """
 
 from __future__ import annotations

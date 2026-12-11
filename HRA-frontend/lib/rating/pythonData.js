@@ -1,13 +1,5 @@
-// lib/rating/pythonData.js
-// Shared helpers for fetching read-only report evidence and BSM horse history
-// from the Python backend without caching failed or empty responses.
-
 import { getPythonHeaders } from "../pythonApi.js";
 
-/**
- * Calls Python POST /api/report-evidence for a list of horse names.
- * Returns { ok, byHorse: Map<UPPER_NAME, Array<{ report_date, source, flag, remark }>> }.
- */
 export async function fetchReportEvidenceMap(horseNames, pythonApiUrl, raceDates = []) {
   const uniqueHorses = Array.from(
     new Set((horseNames || []).map((h) => String(h || "").trim()).filter(Boolean))
@@ -47,9 +39,7 @@ export async function fetchReportEvidenceMap(horseNames, pythonApiUrl, raceDates
   }
 }
 
-/**
- * Filters report events to those dated on or before raceDateStr, up to 12 months (365 days) back.
- */
+// Window matches Python 12-month (365-day) report lookback ending on raceDateStr.
 function getHorseReportEventsInWindow(events, raceDateStr) {
   if (!Array.isArray(events) || events.length === 0 || !raceDateStr) return [];
   const raceDt = new Date(`${String(raceDateStr).slice(0, 10)}T00:00:00Z`);
@@ -72,9 +62,6 @@ function formatEventText(ev) {
   return ev.report_date ? `${body} (${ev.report_date})` : body;
 }
 
-/**
- * Formats filtered report events into starterRemark, veterinaryRemark, incidentRemark, and combined exception.
- */
 export function formatReportRemarksForEntry(events, raceDateStr) {
   const inWindow = getHorseReportEventsInWindow(events, raceDateStr);
   const starterItems = [];
@@ -124,9 +111,6 @@ export function formatReportRemarksForEntry(events, raceDateStr) {
   };
 }
 
-/**
- * Calls Python POST /api/horse-history-summary for display-only career_runs, last_run_date, and layoff_days.
- */
 export async function fetchHorseHistorySummary(entries, pythonApiUrl) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return { ok: true, summaries: {} };

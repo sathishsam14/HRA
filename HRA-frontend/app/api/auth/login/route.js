@@ -1,7 +1,3 @@
-// app/api/auth/login/route.js
-// Handles user authentication, 5-attempt/15-minute account locking,
-// signed session cookie creation, and AuditLog recording.
-
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { safeWriteAuditLog, AUDIT_ACTIONS } from "@/lib/auditLog";
@@ -45,7 +41,6 @@ export async function POST(request) {
       },
     });
 
-    // 1. User does not exist or is inactive
     if (!user || !user.active) {
       const failReason = user && !user.active ? "inactive" : "wrong password";
       await safeWriteAuditLog({
@@ -66,7 +61,6 @@ export async function POST(request) {
       );
     }
 
-    // 2. Check if account is currently locked
     const now = new Date();
     if (user.lockedUntil && user.lockedUntil > now) {
       const minutesRemaining = Math.ceil((user.lockedUntil.getTime() - now.getTime()) / (60 * 1000));
@@ -91,7 +85,6 @@ export async function POST(request) {
       );
     }
 
-    // 3. Verify password with bcryptjs
     const isPasswordValid = await verifyPassword(password, user.passwordHash);
 
     if (!isPasswordValid) {
@@ -141,7 +134,6 @@ export async function POST(request) {
       );
     }
 
-    // 4. Password is valid: reset failed counters and unlock
     await db.user.update({
       where: { id: user.id },
       data: {
@@ -163,7 +155,6 @@ export async function POST(request) {
       },
     });
 
-    // 5. Create signed JWT session token with jose (8 hour expiry)
     const sessionPayload = {
       id: user.id,
       email: user.email,
@@ -172,7 +163,6 @@ export async function POST(request) {
     };
     const sessionToken = await createSessionToken(sessionPayload);
 
-    // 6. Set signed httpOnly cookie and return user info
     const response = NextResponse.json({
       ok: true,
       user: sessionPayload,
