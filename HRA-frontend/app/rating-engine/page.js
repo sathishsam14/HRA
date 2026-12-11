@@ -799,10 +799,10 @@ function RatingEngineContent() {
   const keptCount = currentHorses.length - overriddenCount;
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-6 pb-40 sm:pb-32 xl:pb-24">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-8 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-lg shadow-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
+        <div className="fixed top-20 right-4 sm:right-8 max-w-[calc(100vw-2rem)] z-50 bg-slate-900 text-white px-4 py-2.5 rounded-lg shadow-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           <span>{toastMessage}</span>
           <button
@@ -877,9 +877,9 @@ function RatingEngineContent() {
 
       {/* 2. Filters & Race Selection Card + Horses Table Card (sticky boundary stops when table exits) */}
       <div className="space-y-6">
-      <div className="sticky -top-3 md:-top-5 z-20 before:content-[''] before:absolute before:-top-[13px] before:-inset-x-[1px] before:h-[13px] before:bg-[#F8FAFC] before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+      <div className="xl:sticky xl:-top-5 z-20 xl:before:content-[''] xl:before:absolute xl:before:-top-[13px] xl:before:-inset-x-[1px] xl:before:h-[13px] xl:before:bg-[#F8FAFC] xl:before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 flex-nowrap overflow-x-auto w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:flex xl:items-center gap-2.5 xl:flex-nowrap xl:overflow-x-auto w-full">
             {/* Venue Dropdown */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">VENUE</label>
@@ -887,7 +887,8 @@ function RatingEngineContent() {
                 value={venueFilter}
                 onChange={setVenueFilter}
                 ariaLabel="VENUE"
-                buttonClassName="h-9 px-3"
+                wrapperClassName="w-full xl:w-auto"
+                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
                 options={[
                   { value: "ALL", label: "All Venues" },
                   ...filterOptions.venues.map((v) => ({ value: v, label: v })),
@@ -907,7 +908,8 @@ function RatingEngineContent() {
                   setSelectedHorseId(null);
                 }}
                 ariaLabel="RACE DATE"
-                buttonClassName="h-9 px-3"
+                wrapperClassName="w-full xl:w-auto"
+                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
                 options={[
                   { value: "ALL", label: "All Dates" },
                   ...filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) })),
@@ -922,7 +924,8 @@ function RatingEngineContent() {
                 value={raceTypeFilter}
                 onChange={handleRaceTypeChange}
                 ariaLabel="RACE TYPE"
-                buttonClassName="h-9 px-3"
+                wrapperClassName="w-full xl:w-auto"
+                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
                 options={[
                   { value: "ALL", label: "All Types" },
                   { value: "Handicap", label: "Handicap" },
@@ -947,7 +950,8 @@ function RatingEngineContent() {
                   setSelectedHorseId(null);
                 }}
                 ariaLabel="RACE NO"
-                buttonClassName="h-9 px-3"
+                wrapperClassName="w-full xl:w-auto"
+                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
                 options={[
                   { value: "ALL", label: "All Races" },
                   ...(filterOptions.raceNos || []).map((no) => ({ value: String(no), label: `Race ${no}` })),
@@ -962,7 +966,8 @@ function RatingEngineContent() {
                 value={categoryFilter}
                 onChange={setCategoryFilter}
                 ariaLabel="CATEGORY"
-                buttonClassName="h-9 px-3"
+                wrapperClassName="w-full xl:w-auto"
+                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
                 options={[
                   {
                     value: "ALL",
@@ -985,7 +990,8 @@ function RatingEngineContent() {
                 value={distanceFilter}
                 onChange={setDistanceFilter}
                 ariaLabel="DISTANCE"
-                buttonClassName="h-9 px-3"
+                wrapperClassName="w-full xl:w-auto"
+                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
                 options={[
                   { value: "ALL", label: "All Distances" },
                   ...filterOptions.distances.map((dist) => ({ value: String(dist), label: `${dist} m` })),
@@ -995,7 +1001,7 @@ function RatingEngineContent() {
 
             {/* Select Specific Race from filtered results */}
             {races.length > 0 && (
-              <div className="relative">
+              <div className="relative sm:col-span-2 md:col-span-3">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">SELECT RACE</label>
                 <FilterSelect
                   value={selectedRaceId || "ALL"}
@@ -1013,7 +1019,8 @@ function RatingEngineContent() {
                     setSelectedHorseId(null);
                   }}
                   ariaLabel="SELECT RACE"
-                  buttonClassName="h-9 px-3 max-w-[230px]"
+                  wrapperClassName="w-full xl:w-auto"
+                  buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3 xl:max-w-[230px]"
                   menuMinWidth={340}
                   options={[
                     { value: "ALL", label: `All Races (${totalMatchingHorses} horses)` },
@@ -1031,9 +1038,9 @@ function RatingEngineContent() {
 
       {/* 3. Horses Table Card */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-base font-semibold text-slate-900">
                 {selectedRaceId === "ALL" || raceNoFilter === "ALL" ? "Horses · All Races" : `Horses · Race ${currentRace?.raceNo ?? 1}`}
               </h2>
@@ -1051,7 +1058,7 @@ function RatingEngineContent() {
               <button
                 type="button"
                 disabled
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 border border-[#E2E8F0] text-slate-400 text-xs font-semibold rounded-lg opacity-50 cursor-not-allowed select-none"
+                className="inline-flex items-center gap-1.5 min-h-[44px] xl:min-h-0 px-3 py-1.5 bg-slate-100 border border-[#E2E8F0] text-slate-400 text-xs font-semibold rounded-lg opacity-50 cursor-not-allowed select-none"
               >
                 <Download className="w-3.5 h-3.5 text-slate-400" />
                 <span>Download Excel</span>
@@ -1061,7 +1068,7 @@ function RatingEngineContent() {
                 type="button"
                 onClick={handleDownloadExcel}
                 disabled={downloadingExcel}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#CBD5E1] text-[#12306B] hover:bg-slate-50 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer select-none disabled:opacity-60 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 min-h-[44px] xl:min-h-0 px-3 py-1.5 bg-white border border-[#CBD5E1] text-[#12306B] hover:bg-slate-50 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer select-none disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {downloadingExcel ? (
                   <>
@@ -1094,13 +1101,13 @@ function RatingEngineContent() {
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-20 bg-[#F1F5F9]">
                 <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[var(--hra-table-header-h)]">
-                  <th className="sticky left-0 z-30 bg-[#F1F5F9] w-[96px] min-w-[96px] px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
+                  <th className="sticky left-0 z-30 bg-[#F1F5F9] w-[88px] min-w-[88px] md:w-[96px] md:min-w-[96px] px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
                     RACE
                   </th>
-                  <th className="sticky left-[96px] z-30 bg-[#F1F5F9] w-[64px] min-w-[64px] px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
+                  <th className="md:sticky md:left-[96px] md:z-30 bg-[#F1F5F9] w-[64px] min-w-[64px] px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] text-center whitespace-nowrap md:shadow-[1px_0_0_#CBD5E1]">
                     PLACE
                   </th>
-                  <th className="sticky left-[160px] z-30 bg-[#F1F5F9] min-w-[165px] px-4 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap shadow-[2px_0_4px_rgba(0,0,0,0.05)]">
+                  <th className="md:sticky md:left-[160px] md:z-30 bg-[#F1F5F9] min-w-[140px] md:min-w-[165px] px-4 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap md:shadow-[2px_0_4px_rgba(0,0,0,0.05)]">
                     HORSE
                   </th>
                   <th className="px-3 py-2 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
@@ -1192,7 +1199,7 @@ function RatingEngineContent() {
                         isSelected ? "bg-[#EFF6FF]" : "hover:bg-[#F8FAFC]"
                       }`}
                     >
-                      <td className={`sticky left-0 z-10 w-[96px] min-w-[96px] px-3 py-1.5 text-xs font-bold text-[#12306B] text-center whitespace-nowrap leading-tight shadow-[1px_0_0_#CBD5E1] ${
+                      <td className={`sticky left-0 z-10 w-[88px] min-w-[88px] md:w-[96px] md:min-w-[96px] px-3 py-1.5 text-xs font-bold text-[#12306B] text-center whitespace-nowrap leading-tight shadow-[1px_0_0_#CBD5E1] ${
                         isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                       }`}>
                         Race {h.raceNo}
@@ -1200,12 +1207,12 @@ function RatingEngineContent() {
                           {h.raceDateFormatted || formatDisplayDate(h.raceDate)}
                         </span>
                       </td>
-                      <td className={`sticky left-[96px] z-10 w-[64px] min-w-[64px] px-3 py-3 text-sm font-bold text-slate-700 text-center whitespace-nowrap tabular-nums shadow-[1px_0_0_#CBD5E1] ${
+                      <td className={`md:sticky md:left-[96px] md:z-10 w-[64px] min-w-[64px] px-3 py-3 text-sm font-bold text-slate-700 text-center whitespace-nowrap tabular-nums md:shadow-[1px_0_0_#CBD5E1] ${
                         isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                       }`}>
                         {h.placing ?? "—"}
                       </td>
-                      <td className={`sticky left-[160px] z-10 min-w-[165px] px-4 py-3 text-sm font-semibold text-slate-900 whitespace-nowrap shadow-[2px_0_4px_rgba(0,0,0,0.05)] ${
+                      <td className={`md:sticky md:left-[160px] md:z-10 min-w-[140px] md:min-w-[165px] px-4 py-3 text-sm font-semibold text-slate-900 whitespace-nowrap md:shadow-[2px_0_4px_rgba(0,0,0,0.05)] ${
                         isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                       }`}>
                         <span className={isSelected ? "text-[#2563EB]" : ""}>
@@ -1300,7 +1307,7 @@ function RatingEngineContent() {
                                     e.stopPropagation();
                                     setOverrideModalHorse(h);
                                   }}
-                                  className="px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-50 text-[#2563EB] hover:bg-blue-100 border border-blue-200 transition cursor-pointer"
+                                  className="min-h-[44px] xl:min-h-0 px-3 py-2 xl:px-2.5 xl:py-1 rounded-md text-xs font-semibold bg-blue-50 text-[#2563EB] hover:bg-blue-100 border border-blue-200 transition cursor-pointer"
                                 >
                                   Override
                                 </button>
@@ -1340,11 +1347,11 @@ function RatingEngineContent() {
           ).length;
 
         return (
-          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6 space-y-6">
+          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6 space-y-6">
             {/* Header & Rating Summary */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#EEF2F6]">
               <div>
-                <div className="flex items-center gap-2 mb-1">
+                <div className="flex flex-wrap items-center gap-2 mb-1">
                   <h2 className="text-lg font-bold text-slate-900">
                     Why this rating · {activeHorse.horseName}
                   </h2>
@@ -1362,7 +1369,7 @@ function RatingEngineContent() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 xl:flex xl:items-center gap-3">
                 <div className="px-3.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-right">
                   <span className="text-[10px] text-slate-500 block font-semibold uppercase tracking-wider">
                     Recommended Change
@@ -1615,7 +1622,7 @@ function RatingEngineContent() {
       })()}
 
       {/* 5. Sticky Bottom Bar */}
-      <div className="fixed bottom-0 left-[240px] right-0 bg-white/95 backdrop-blur-sm border-t border-[#E2E8F0] px-8 py-3.5 flex items-center justify-between z-30 shadow-md">
+      <div className="fixed bottom-0 left-0 xl:left-[240px] right-0 bg-white/95 backdrop-blur-sm border-t border-[#E2E8F0] px-4 sm:px-6 xl:px-8 py-3 xl:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 xl:gap-0 z-30 shadow-md">
         <div className="flex items-center gap-4 text-xs font-semibold text-slate-700">
           <div>
             <span>{overriddenCount} horses overridden</span>
@@ -1625,10 +1632,10 @@ function RatingEngineContent() {
         </div>
 
         {canSubmit && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 w-full sm:w-auto justify-between sm:justify-end xl:justify-start">
             {races.length > 0 && (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-600 font-semibold">Confirm Race:</span>
+              <div className="flex items-center gap-2 text-xs min-w-0 flex-1 sm:flex-initial">
+                <span className="text-slate-600 font-semibold shrink-0">Confirm Race:</span>
                 <select
                   value={targetConfirmRaceId || (currentRace ? currentRace.id : "")}
                   onChange={(e) =>
@@ -1636,7 +1643,7 @@ function RatingEngineContent() {
                       e.target.value === "ALL" ? "ALL" : parseInt(e.target.value, 10)
                     )
                   }
-                  className="h-9 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-bold text-slate-800 cursor-pointer"
+                  className="h-11 xl:h-9 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-bold text-slate-800 cursor-pointer max-w-full min-w-0 flex-1 sm:flex-initial"
                 >
                   <option value="ALL">
                     All Races ({totalConfirmHorses} horses)
@@ -1653,7 +1660,7 @@ function RatingEngineContent() {
               type="button"
               onClick={() => handleSubmitRace(targetConfirmRaceId || currentRace?.id)}
               disabled={isTargetRaceReviewed || submitting || races.length === 0}
-              className={`h-10 px-5 text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-2 ${
+              className={`h-11 xl:h-10 px-4 xl:px-5 w-full sm:w-auto justify-center text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-2 ${
                 isTargetRaceReviewed
                   ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
                   : submitting
