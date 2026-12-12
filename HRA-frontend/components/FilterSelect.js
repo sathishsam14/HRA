@@ -36,8 +36,9 @@ export default function FilterSelect({
     if (!triggerRef.current || typeof window === "undefined") return;
     const rect = triggerRef.current.getBoundingClientRect();
     const minW = Math.max(rect.width, menuMinWidth || 0);
-    const maxAllowedW = Math.max(minW, Math.min(360, window.innerWidth - 24));
-    const width = Math.min(Math.max(rect.width, minW), maxAllowedW);
+    const viewportCap = Math.max(200, window.innerWidth - 24);
+    const maxAllowedW = Math.max(minW, Math.min(360, viewportCap));
+    const width = Math.min(Math.min(Math.max(rect.width, minW), maxAllowedW), viewportCap);
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
     const top = Math.max(68, rect.bottom + 4);
     const availableHeight = Math.max(160, window.innerHeight - top - 16);
@@ -48,7 +49,7 @@ export default function FilterSelect({
       position: "fixed",
       top: `${top}px`,
       left: `${left}px`,
-      minWidth: `${rect.width}px`,
+      minWidth: `${Math.min(rect.width, viewportCap)}px`,
       width: `${width}px`,
       maxHeight: `${finalMaxHeight}px`,
     });
@@ -167,7 +168,7 @@ export default function FilterSelect({
                     aria-selected={isSelected}
                     data-selected={isSelected ? "true" : "false"}
                     onClick={() => handleSelect(opt.value)}
-                    className={`w-full min-h-[32px] px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    className={`w-full min-h-[44px] xl:min-h-[32px] px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       isSelected
                         ? "bg-[#EFF6FF] text-[#12306B] font-semibold"
                         : "text-slate-700 hover:bg-slate-50 font-medium"

@@ -440,9 +440,9 @@ function MisContent() {
 
       {/* 1. Filter Card + Stat Cards + MIS Table Card (sticky boundary stops when table exits) */}
       <div className="space-y-6">
-      <div className="sticky -top-3 md:-top-5 z-20 before:content-[''] before:absolute before:-top-[13px] before:-inset-x-[1px] before:h-[13px] before:bg-[#F8FAFC] before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6 print:hidden">
+      <div className="xl:sticky xl:-top-5 z-20 xl:before:content-[''] xl:before:absolute xl:before:-top-[13px] xl:before:-inset-x-[1px] xl:before:h-[13px] xl:before:bg-[#F8FAFC] xl:before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6 print:hidden">
         <form onSubmit={handleSearch}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-3 items-end">
             {/* Filter 1: Venue */}
             <div>
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
@@ -453,7 +453,7 @@ function MisContent() {
                 onChange={setFilterVenue}
                 ariaLabel="Venue"
                 wrapperClassName="w-full"
-                buttonClassName="w-full h-10 px-3"
+                buttonClassName="w-full h-11 xl:h-10 px-3"
                 options={[
                   { value: "", label: "All Venues" },
                   ...filterOptions.venues.map((v) => ({ value: v, label: v })),
@@ -471,7 +471,7 @@ function MisContent() {
                 onChange={setFilterDate}
                 ariaLabel="Race Date"
                 wrapperClassName="w-full"
-                buttonClassName="w-full h-10 px-3"
+                buttonClassName="w-full h-11 xl:h-10 px-3"
                 options={[
                   { value: "", label: "All Dates" },
                   ...filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) })),
@@ -489,7 +489,7 @@ function MisContent() {
                 onChange={setFilterSeason}
                 ariaLabel="Race Season"
                 wrapperClassName="w-full"
-                buttonClassName="w-full h-10 px-3"
+                buttonClassName="w-full h-11 xl:h-10 px-3"
                 options={[
                   { value: "", label: "All Seasons" },
                   ...filterOptions.seasons.map((s) => ({ value: s, label: s })),
@@ -507,7 +507,7 @@ function MisContent() {
                 onChange={handleTypeChange}
                 ariaLabel="Race Type"
                 wrapperClassName="w-full"
-                buttonClassName="w-full h-10 px-3"
+                buttonClassName="w-full h-11 xl:h-10 px-3"
                 options={[
                   { value: "", label: "All Types" },
                   ...filterOptions.types.map((t) => ({ value: t, label: t })),
@@ -525,7 +525,7 @@ function MisContent() {
                 onChange={setFilterCategory}
                 ariaLabel="Race Category"
                 wrapperClassName="w-full"
-                buttonClassName="w-full h-10 px-3"
+                buttonClassName="w-full h-11 xl:h-10 px-3"
                 options={[
                   { value: "", label: "All Categories" },
                   ...availableCategories.map((c) => ({ value: c, label: c })),
@@ -543,7 +543,7 @@ function MisContent() {
                 placeholder="Search horse name..."
                 value={filterHorseName}
                 onChange={(e) => setFilterHorseName(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                className="w-full h-11 xl:h-10 px-3 bg-white border border-[#CBD5E1] rounded-lg text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
               />
             </div>
 
@@ -551,7 +551,7 @@ function MisContent() {
             <div className="flex items-center gap-2">
               <button
                 type="submit"
-                className="flex-1 h-10 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="flex-1 h-11 xl:h-10 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>Search</span>
@@ -560,9 +560,9 @@ function MisContent() {
                 type="button"
                 onClick={handleReset}
                 title="Reset filters"
-                className="h-10 px-3 bg-white border border-[#CBD5E1] hover:bg-slate-50 text-slate-500 hover:text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                className="h-11 xl:h-10 min-w-[44px] xl:min-w-0 px-3 inline-flex xl:block items-center justify-center shrink-0 bg-white border border-[#CBD5E1] hover:bg-slate-50 text-slate-500 hover:text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               </button>
             </div>
           </div>
@@ -570,8 +570,8 @@ function MisContent() {
       </div>
 
       {/* 2. Four Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6">
           <div className="text-xs font-medium text-slate-500">
             Total Confirmed (on page)
           </div>
@@ -611,7 +611,7 @@ function MisContent() {
       {/* 3. Full-width Table: 27 Statutory Columns with Grouped Header Band */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
         {/* Card Header */}
-        <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 leading-tight">
               Race-wise MIS
@@ -620,7 +620,7 @@ function MisContent() {
               Comprehensive audit trail of historical runs, reports, handicapper adjustments, and ratified decisions.
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 self-start sm:self-auto">
             {refreshing && lastUpdatedAt && (
               <TableUpdatedBadge refreshing={refreshing} updatedAt={lastUpdatedAt} />
             )}
@@ -628,7 +628,7 @@ function MisContent() {
               type="button"
               onClick={handleExportExcel}
               disabled={exporting || rows.length === 0}
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-2 min-h-[44px] xl:min-h-0 px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {exporting ? (
                 <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
@@ -672,7 +672,7 @@ function MisContent() {
                   VENUE
                 </th>
                 {/* 2. Race date */}
-                <th className="sticky left-[70px] z-30 bg-[#F1F5F9] px-3.5 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[100px] shadow-[2px_0_4px_rgba(0,0,0,0.05)]">
+                <th className="sm:sticky sm:left-[70px] sm:z-30 bg-[#F1F5F9] px-3.5 py-2.5 uppercase tracking-wider text-[11px] whitespace-nowrap min-w-[100px] sm:shadow-[2px_0_4px_rgba(0,0,0,0.05)]">
                   RACE DATE
                 </th>
                 {/* 3. Race season */}
@@ -842,7 +842,7 @@ function MisContent() {
                         {h.venue}
                       </td>
                       {/* Fixed Col 2: Race date */}
-                      <td className={`sticky left-[70px] z-10 px-3.5 py-2 whitespace-nowrap shadow-[2px_0_4px_rgba(0,0,0,0.05)] ${
+                      <td className={`sm:sticky sm:left-[70px] sm:z-10 px-3.5 py-2 whitespace-nowrap sm:shadow-[2px_0_4px_rgba(0,0,0,0.05)] ${
                         isSelected ? "bg-[#EFF6FF] text-[#12306B] font-medium" : "bg-white text-slate-800"
                       }`}>
                         {h.raceDateFormatted || h.raceDate}
@@ -1019,14 +1019,14 @@ function MisContent() {
         </div>
 
         {/* Server-side Pagination Bar */}
-        <div className="px-6 py-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+        <div className="px-4 sm:px-6 py-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
           <div className="flex-shrink-0">
             Showing <strong>{rows.length > 0 ? startIndex + 1 : 0}</strong> to{" "}
             <strong>{Math.min(startIndex + rows.length, totalCount)}</strong> of{" "}
             <strong>{totalCount}</strong> entries
           </div>
 
-          <div className="flex items-center gap-4 flex-shrink-0">
+          <div className="flex flex-wrap xl:flex-nowrap items-center justify-center sm:justify-end gap-3 sm:gap-4 w-full sm:w-auto flex-shrink-0">
             <div className="flex items-center gap-1.5 flex-shrink-0">
               <span>Rows per page:</span>
               <select
@@ -1035,7 +1035,7 @@ function MisContent() {
                   setRowsPerPage(Number(e.target.value));
                   setCurrentPage(1);
                 }}
-                className="h-8 px-2 bg-white border border-[#CBD5E1] rounded text-xs text-slate-800 focus:outline-none"
+                className="h-11 xl:h-8 px-2 bg-white border border-[#CBD5E1] rounded text-xs text-slate-800 focus:outline-none"
               >
                 <option value={10}>10</option>
                 <option value={25}>25</option>
@@ -1050,7 +1050,7 @@ function MisContent() {
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage <= 1 || loading}
-                className="flex-shrink-0 p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
+                className="flex-shrink-0 min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
                 title="Previous page"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -1064,7 +1064,7 @@ function MisContent() {
                     paginationScrollRef.current.scrollLeft += e.deltaY;
                   }
                 }}
-                className="flex items-center gap-1 overflow-x-auto w-[280px] sm:w-[320px] py-1 px-1 scroll-smooth flex-shrink-0"
+                className="flex items-center gap-1 overflow-x-auto w-[168px] sm:w-[260px] md:w-[320px] py-1 px-1 scroll-smooth flex-shrink-0"
                 style={{ scrollbarWidth: "thin", scrollbarColor: "#CBD5E1 transparent" }}
               >
                 {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNo) => (
@@ -1074,7 +1074,7 @@ function MisContent() {
                     type="button"
                     onClick={() => setCurrentPage(pageNo)}
                     disabled={loading}
-                    className={`flex-shrink-0 min-w-[28px] h-7 px-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`flex-shrink-0 min-w-[44px] h-11 xl:min-w-[28px] xl:h-7 px-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
                       currentPage === pageNo
                         ? "bg-[#12306B] text-white"
                         : "border border-slate-300 text-slate-700 hover:bg-slate-50"
@@ -1089,7 +1089,7 @@ function MisContent() {
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 disabled={currentPage >= totalPages || loading}
-                className="flex-shrink-0 p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
+                className="flex-shrink-0 min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
                 title="Next page"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -1102,27 +1102,27 @@ function MisContent() {
 
       {/* 4. Reason Explanation & Performance Card for Selected Row */}
       {selectedRow && (
-        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-[#EEF2F6]">
             <h2 className="text-base font-semibold text-slate-900">
               Rating assessment · {selectedRow.horseName} · Race {selectedRow.raceNo}
             </h2>
             {selectedRow.overridden ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
+              <span className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
                 Overridden by Handicapper
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0]">
+              <span className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#166534]" />
                 System Recommendation Verified
               </span>
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-5">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 pt-5">
             {/* Left box: Automated Audit Analysis */}
-            <div className="lg:col-span-5 p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4">
+            <div className="xl:col-span-5 p-4 sm:p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4 min-w-0">
               <div>
                 <span className="text-[10px] font-bold tracking-widest uppercase text-slate-500 block mb-2">
                   Automated Audit Analysis
@@ -1148,7 +1148,7 @@ function MisContent() {
             </div>
 
             {/* Right box: Trace Details & Summary */}
-            <div className="lg:col-span-7 divide-y divide-[#EEF2F6] text-xs">
+            <div className="xl:col-span-7 divide-y divide-[#EEF2F6] text-xs min-w-0">
               <div className="flex items-center justify-between py-2.5">
                 <span className="text-slate-500 font-medium">Race classification</span>
                 <span className="font-semibold text-slate-900">

@@ -41,7 +41,7 @@ export default function LoginPage() {
     <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#F8FAFC]">
       {/* Left Half: Race Photo with Navy Overlay (45% opacity) */}
       <div
-        className="lg:w-1/2 relative min-h-[420px] lg:min-h-screen flex flex-col justify-end p-8 sm:p-12 lg:p-16 overflow-hidden bg-[#12306B]"
+        className="lg:w-1/2 relative min-h-[160px] sm:min-h-[200px] lg:min-h-screen flex flex-col justify-end p-6 sm:p-12 lg:p-16 overflow-hidden bg-[#12306B]"
         style={{
           backgroundImage: bgImageError ? "none" : "url('/login-bg.png')",
           backgroundSize: "cover",
@@ -76,7 +76,7 @@ export default function LoginPage() {
       </div>
 
       {/* Right Half: BTC Logo, Sign-in Card, and Footer */}
-      <div className="lg:w-1/2 flex flex-col justify-between items-center min-h-screen py-10 px-6 sm:px-12 bg-[#F8FAFC]">
+      <div className="lg:w-1/2 flex-1 flex flex-col justify-between items-center lg:min-h-screen py-6 sm:py-10 px-4 sm:px-12 bg-[#F8FAFC]">
         {/* Top: BTC Logo */}
         <div className="flex flex-col items-center pt-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -95,7 +95,7 @@ export default function LoginPage() {
 
         {/* Center: Sign In Card */}
         <div className="w-full max-w-[420px] my-auto py-6">
-          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(15,23,42,0.06)] p-7 sm:p-8">
+          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(15,23,42,0.06)] p-5 sm:p-8">
             <div className="mb-6">
               <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
                 Sign in
@@ -129,7 +129,7 @@ export default function LoginPage() {
                       if (error) setError("");
                     }}
                     placeholder="e.g. admin@btc.com or admin"
-                    className="w-full h-10 pl-9 pr-3 text-xs border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-transparent bg-white text-slate-900"
+                    className="w-full h-11 xl:h-10 pl-9 pr-3 text-xs border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-transparent bg-white text-slate-900"
                   />
                 </div>
               </div>
@@ -157,13 +157,13 @@ export default function LoginPage() {
                       if (error) setError("");
                     }}
                     placeholder="Enter password"
-                    className="w-full h-10 pl-9 pr-10 text-xs border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-transparent bg-white text-slate-900"
+                    className="w-full h-11 xl:h-10 pl-9 pr-10 text-xs border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-transparent bg-white text-slate-900"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label={showPassword ? "Hide password" : "Show password"}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center justify-end min-w-[44px] xl:min-w-0 text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
                     {showPassword ? (
                       <EyeOff className="w-4 h-4" />
@@ -186,7 +186,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full h-10 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className="w-full h-11 xl:h-10 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <span>{submitting ? "Signing in..." : "Sign in"}</span>
                 <ArrowRight className="w-4 h-4" />
