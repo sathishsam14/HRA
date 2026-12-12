@@ -427,7 +427,7 @@ function AuditContent() {
             role="tab"
             aria-selected={activeTab === "all"}
             onClick={() => handleTabChange("all")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[44px] xl:min-h-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "all"
                 ? "bg-white text-[#12306B] shadow-xs border border-[#CBD5E1]"
                 : "text-slate-600 hover:text-slate-900"
@@ -442,7 +442,7 @@ function AuditContent() {
             role="tab"
             aria-selected={activeTab === "overrides"}
             onClick={() => handleTabChange("overrides")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[44px] xl:min-h-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "overrides"
                 ? "bg-white text-[#12306B] shadow-xs border border-[#CBD5E1]"
                 : "text-slate-600 hover:text-slate-900"
@@ -457,7 +457,7 @@ function AuditContent() {
             role="tab"
             aria-selected={activeTab === "errors"}
             onClick={() => handleTabChange("errors")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[44px] xl:min-h-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "errors"
                 ? "bg-white text-[#991B1B] shadow-xs border border-red-200"
                 : "text-slate-600 hover:text-slate-900"
@@ -471,10 +471,10 @@ function AuditContent() {
 
       {/* 3. Filters Card + Audit Table Card (sticky boundary stops when table exits) */}
       <div className="space-y-6">
-        <div className="sticky -top-3 md:-top-5 z-20 before:content-[''] before:absolute before:-top-[13px] before:-inset-x-[1px] before:h-[13px] before:bg-[#F8FAFC] before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+        <div className="xl:sticky xl:-top-5 z-20 xl:before:content-[''] xl:before:absolute xl:before:-top-[13px] xl:before:-inset-x-[1px] xl:before:h-[13px] xl:before:bg-[#F8FAFC] xl:before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6">
           <form onSubmit={handleSearch} className="space-y-4">
             {!isOverridesMode && isAdmin ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 items-end">
                 {/* Action Type */}
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -485,7 +485,7 @@ function AuditContent() {
                     onChange={setFilterAction}
                     ariaLabel="Action Type"
                     wrapperClassName="w-full"
-                    buttonClassName="w-full h-10 px-3"
+                    buttonClassName="w-full h-11 xl:h-10 px-3"
                     options={actionOptions}
                   />
                 </div>
@@ -500,7 +500,7 @@ function AuditContent() {
                     onChange={setFilterUserId}
                     ariaLabel="User"
                     wrapperClassName="w-full"
-                    buttonClassName="w-full h-10 px-3"
+                    buttonClassName="w-full h-11 xl:h-10 px-3"
                     options={userOptions}
                   />
                 </div>
@@ -514,7 +514,7 @@ function AuditContent() {
                     type="date"
                     value={filterStartDate}
                     onChange={(e) => setFilterStartDate(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                   />
                 </div>
 
@@ -527,7 +527,7 @@ function AuditContent() {
                     type="date"
                     value={filterEndDate}
                     onChange={(e) => setFilterEndDate(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                   />
                 </div>
 
@@ -541,7 +541,7 @@ function AuditContent() {
                     placeholder="Search user, item, details..."
                     value={filterSearch}
                     onChange={(e) => setFilterSearch(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                   />
                 </div>
 
@@ -549,7 +549,7 @@ function AuditContent() {
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="flex-1 h-10 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="flex-1 h-11 xl:h-10 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Search className="w-3.5 h-3.5" />
                     <span>Search</span>
@@ -558,14 +558,14 @@ function AuditContent() {
                     type="button"
                     onClick={handleReset}
                     title="Reset filters"
-                    className="h-10 px-3 bg-white border border-[#CBD5E1] hover:bg-slate-50 text-slate-500 hover:text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                    className="h-11 xl:h-10 min-w-[44px] xl:min-w-0 px-3 inline-flex xl:block items-center justify-center shrink-0 bg-white border border-[#CBD5E1] hover:bg-slate-50 text-slate-500 hover:text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 items-end">
                 {/* Start Date */}
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -575,7 +575,7 @@ function AuditContent() {
                     type="date"
                     value={filterStartDate}
                     onChange={(e) => setFilterStartDate(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                   />
                 </div>
 
@@ -588,7 +588,7 @@ function AuditContent() {
                     type="date"
                     value={filterEndDate}
                     onChange={(e) => setFilterEndDate(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                   />
                 </div>
 
@@ -602,7 +602,7 @@ function AuditContent() {
                     onChange={setFilterDistance}
                     ariaLabel="Distance"
                     wrapperClassName="w-full"
-                    buttonClassName="w-full h-10 px-3"
+                    buttonClassName="w-full h-11 xl:h-10 px-3"
                     options={[
                       { value: "ALL", label: "All Distances" },
                       ...(availableDistances.length > 0
@@ -626,7 +626,7 @@ function AuditContent() {
                     onChange={setFilterRaceNo}
                     ariaLabel="Race No"
                     wrapperClassName="w-full"
-                    buttonClassName="w-full h-10 px-3"
+                    buttonClassName="w-full h-11 xl:h-10 px-3"
                     options={[
                       { value: "ALL", label: "All Races" },
                       ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((no) => ({
@@ -647,7 +647,7 @@ function AuditContent() {
                     placeholder="Search horse name..."
                     value={filterHorseName}
                     onChange={(e) => setFilterHorseName(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                   />
                 </div>
 
@@ -655,7 +655,7 @@ function AuditContent() {
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="flex-1 h-10 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="flex-1 h-11 xl:h-10 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Search className="w-3.5 h-3.5" />
                     <span>Search</span>
@@ -664,9 +664,9 @@ function AuditContent() {
                     type="button"
                     onClick={handleReset}
                     title="Reset filters"
-                    className="h-10 px-3 bg-white border border-[#CBD5E1] hover:bg-slate-50 text-slate-500 hover:text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                    className="h-11 xl:h-10 min-w-[44px] xl:min-w-0 px-3 inline-flex xl:block items-center justify-center shrink-0 bg-white border border-[#CBD5E1] hover:bg-slate-50 text-slate-500 hover:text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 </div>
               </div>
@@ -676,9 +676,9 @@ function AuditContent() {
 
         {/* 4. Full-width Table Card */}
         <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
-          <div className="px-6 py-4 border-b border-[#EEF2F6] flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-6 py-4 border-b border-[#EEF2F6] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 className="text-base font-semibold text-slate-900">{tableTitle}</h2>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <TableUpdatedBadge refreshing={refreshing} updatedAt={lastUpdatedAt} />
               <span className="text-xs text-slate-500">
                 {totalCount} {totalCount === 1 ? "record" : "records"} found
@@ -687,7 +687,7 @@ function AuditContent() {
                 type="button"
                 onClick={handleExportExcel}
                 disabled={exporting || entries.length === 0}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-2 min-h-[44px] xl:min-h-0 px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {exporting ? (
                   <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
@@ -710,7 +710,7 @@ function AuditContent() {
                 <table className="w-full text-left border-collapse">
                   <thead className="sticky top-0 z-20 bg-[#F1F5F9]">
                     <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[var(--hra-table-header-h)]">
-                      <th className="sticky left-0 z-30 bg-[#F1F5F9] min-w-[185px] px-4 py-2.5 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
+                      <th className="sticky left-0 z-30 bg-[#F1F5F9] min-w-[140px] sm:min-w-[185px] px-4 py-2.5 text-[12px] font-medium uppercase tracking-wider text-[#475569] sm:whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
                         DATE AND TIME (IST)
                       </th>
                       <th className="px-4 py-2.5 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
@@ -752,7 +752,7 @@ function AuditContent() {
                             }`}
                           >
                             <td
-                              className={`sticky left-0 z-10 min-w-[185px] px-4 py-3 text-xs text-slate-700 whitespace-nowrap tabular-nums shadow-[1px_0_0_#CBD5E1] ${
+                              className={`sticky left-0 z-10 min-w-[140px] sm:min-w-[185px] px-4 py-3 text-xs text-slate-700 whitespace-normal sm:whitespace-nowrap tabular-nums shadow-[1px_0_0_#CBD5E1] ${
                                 isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                               }`}
                             >
@@ -812,7 +812,7 @@ function AuditContent() {
                 <table className="w-full text-left border-collapse">
                   <thead className="sticky top-0 z-20 bg-[#F1F5F9]">
                     <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[var(--hra-table-header-h)]">
-                      <th className="sticky left-0 z-30 bg-[#F1F5F9] min-w-[155px] px-4 py-2.5 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
+                      <th className="sticky left-0 z-30 bg-[#F1F5F9] min-w-[130px] sm:min-w-[155px] px-4 py-2.5 text-[12px] font-medium uppercase tracking-wider text-[#475569] sm:whitespace-nowrap shadow-[1px_0_0_#CBD5E1]">
                         DATE AND TIME
                       </th>
                       <th className="px-4 py-2.5 text-[12px] font-medium uppercase tracking-wider text-[#475569] whitespace-nowrap">
@@ -875,7 +875,7 @@ function AuditContent() {
                             }`}
                           >
                             <td
-                              className={`sticky left-0 z-10 min-w-[155px] px-4 py-3 text-xs text-slate-700 whitespace-nowrap tabular-nums shadow-[1px_0_0_#CBD5E1] ${
+                              className={`sticky left-0 z-10 min-w-[130px] sm:min-w-[155px] px-4 py-3 text-xs text-slate-700 whitespace-normal sm:whitespace-nowrap tabular-nums shadow-[1px_0_0_#CBD5E1] ${
                                 isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                               }`}
                             >
@@ -948,7 +948,7 @@ function AuditContent() {
 
           {/* Pagination bar */}
           {totalPages > 1 && (
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-[#EEF2F6] flex items-center justify-between text-xs text-slate-600">
+            <div className="px-4 sm:px-6 py-3.5 bg-slate-50 border-t border-[#EEF2F6] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
               <div>
                 Page {currentPage} of {totalPages} ({totalCount} records)
               </div>
@@ -957,7 +957,7 @@ function AuditContent() {
                   type="button"
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                   disabled={currentPage <= 1}
-                  className="p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4 text-slate-600" />
                 </button>
@@ -965,7 +965,7 @@ function AuditContent() {
                   type="button"
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                   disabled={currentPage >= totalPages}
-                  className="p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4 text-slate-600" />
                 </button>
@@ -977,20 +977,20 @@ function AuditContent() {
 
       {/* 5. Detailed Decision / Event Audit Panel below Table */}
       {selectedEntry && selectedEntry.action === "OVERRIDE" && (
-        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#EEF2F6] gap-2 mb-6">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
                 Official Decision Audit · {selectedEntry.horseName} · Race {selectedEntry.raceNo ?? "—"}
               </h2>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#12306B] border border-blue-200">
+            <span className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#12306B] border border-blue-200">
               <Lock className="w-3 h-3 text-[#2563EB]" /> Read Only Record
             </span>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            <div className="lg:col-span-6 space-y-3">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8">
+            <div className="xl:col-span-6 space-y-3 min-w-0">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
                   System Recommendation
@@ -1055,7 +1055,7 @@ function AuditContent() {
               </div>
             </div>
 
-            <div className="lg:col-span-6 space-y-3">
+            <div className="xl:col-span-6 space-y-3 min-w-0">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold text-[#12306B] uppercase tracking-wider">
                   Handicapper Override
@@ -1140,7 +1140,7 @@ function AuditContent() {
       )}
 
       {selectedEntry && selectedEntry.action !== "OVERRIDE" && (
-        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
+        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#EEF2F6] gap-2 mb-6">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
@@ -1148,12 +1148,12 @@ function AuditContent() {
                 {selectedEntry.item || selectedEntry.entityId}
               </h2>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#12306B] border border-blue-200">
+            <span className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#12306B] border border-blue-200">
               <Lock className="w-3 h-3 text-[#2563EB]" /> Read Only Record
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
             <div className="p-3.5 rounded-lg border border-[#E2E8F0] bg-slate-50/70">
               <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wider block">
                 Date and time (IST)
@@ -1221,7 +1221,7 @@ function AuditContent() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
             <div className="p-4 rounded-lg border border-[#E2E8F0] bg-slate-50/50">
               <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
                 Before

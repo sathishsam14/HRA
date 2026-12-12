@@ -77,9 +77,9 @@ export default function OverrideDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="w-full max-w-[480px] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+      <div className="w-full max-w-[480px] max-h-[calc(100dvh-2rem)] xl:max-h-none bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#2563EB] flex items-center justify-center">
               <SlidersHorizontal className="w-5 h-5" />
@@ -90,17 +90,17 @@ export default function OverrideDialog({
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+            className="min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-5 overflow-y-auto max-h-[80vh]">
+        <div className="p-4 sm:p-6 space-y-5 flex-1 min-h-0 overflow-y-auto xl:max-h-[80vh]">
           {/* Horse summary card */}
           <div className="p-4 rounded-lg border border-slate-200 bg-slate-50/50">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-[#12306B] text-white text-xs font-bold flex items-center justify-center">
                   #{horse.placing || "—"}
@@ -152,15 +152,15 @@ export default function OverrideDialog({
               </label>
             </div>
 
-            <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden h-11 bg-white">
+            <div className="flex items-stretch border border-slate-300 rounded-lg overflow-hidden min-h-[44px] sm:h-11 bg-white">
               <button
                 type="button"
                 onClick={() => setOffset((prev) => prev - 1)}
-                className="w-12 h-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:bg-slate-200 border-r border-slate-200 text-lg font-bold transition-colors cursor-pointer"
+                className="w-12 flex items-center justify-center text-slate-600 hover:bg-slate-100 active:bg-slate-200 border-r border-slate-200 text-lg font-bold transition-colors cursor-pointer shrink-0"
               >
                 −
               </button>
-              <div className="flex-1 flex items-center justify-between px-4 text-xs font-medium text-slate-700">
+              <div className="flex-1 flex flex-wrap items-center justify-center sm:justify-between gap-1 px-2.5 sm:px-4 py-1 sm:py-0 text-xs font-medium text-slate-700">
                 <span>
                   Offset:{" "}
                   <strong className="text-slate-900 text-sm font-bold">
@@ -174,13 +174,13 @@ export default function OverrideDialog({
               <button
                 type="button"
                 onClick={() => setOffset((prev) => prev + 1)}
-                className="w-12 h-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:bg-slate-200 border-l border-slate-200 text-lg font-bold transition-colors cursor-pointer"
+                className="w-12 flex items-center justify-center text-slate-600 hover:bg-slate-100 active:bg-slate-200 border-l border-slate-200 text-lg font-bold transition-colors cursor-pointer shrink-0"
               >
                 +
               </button>
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-slate-500 mt-2 px-1">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 mt-2 px-1">
               <span>
                 New rating: {recRating} {offset >= 0 ? `+ ${offset}` : `− ${Math.abs(offset)}`} = <strong>{calculatedRating}</strong>
               </span>
@@ -217,11 +217,11 @@ export default function OverrideDialog({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={handleResetToAlgo}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[44px] xl:min-h-0 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
@@ -231,14 +231,14 @@ export default function OverrideDialog({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 transition-colors cursor-pointer"
+              className="min-h-[44px] xl:min-h-0 px-4 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] xl:min-h-0 px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             >
               <Check className="w-4 h-4" />
               <span>Save override</span>

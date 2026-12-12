@@ -115,7 +115,7 @@ function DashboardContent() {
   return (
     <div className="space-y-6">
       {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Card 1: Races awaiting review */}
         <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
           <div className="text-xs font-medium text-slate-500">
@@ -208,7 +208,7 @@ function DashboardContent() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-4">
             <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
               <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
                 Exact Match
@@ -304,10 +304,10 @@ function DashboardContent() {
       )}
 
       {/* Main Grid: Left (Races waiting for review) & Right (Recent Overrides & Last 5 Files) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left Column (7 cols): Races waiting for review table */}
-        <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
-          <div className="px-6 py-5 flex items-center justify-between border-b border-[#E2E8F0]">
+        <div className="xl:col-span-7 bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
+          <div className="px-4 sm:px-6 py-4 sm:py-5 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0]">
             <h2 className="text-base font-semibold text-slate-900">
               Races waiting for review
             </h2>
@@ -341,7 +341,7 @@ function DashboardContent() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="sticky top-0 z-20 bg-[#F1F5F9]">
                   <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] h-[var(--hra-table-header-h)]">
-                    <th className="sticky left-0 z-30 bg-[#F1F5F9] px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap min-w-[130px] shadow-[1px_0_0_#CBD5E1]">RACE</th>
+                    <th className="sticky left-0 z-30 bg-[#F1F5F9] px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap min-w-[105px] sm:min-w-[130px] shadow-[1px_0_0_#CBD5E1]">RACE</th>
                     <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap">DATE</th>
                     <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap">CATEGORY</th>
                     <th className="px-5 py-2.5 font-semibold uppercase tracking-wider text-[#475569] whitespace-nowrap">DISTANCE</th>
@@ -390,7 +390,7 @@ function DashboardContent() {
         </div>
 
         {/* Right Column (5 cols): Recent Overrides & Last 5 Uploaded Files */}
-        <div className="lg:col-span-5 space-y-6">
+        <div className="xl:col-span-5 space-y-6">
           {/* Card 1: Recent Overrides */}
           <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-6">
             <div className="flex items-center justify-between pb-4 border-b border-[#E2E8F0]">
