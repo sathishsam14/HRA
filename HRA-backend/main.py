@@ -63,6 +63,7 @@ from ingestion import (
     run_folder_ingestion,
     sync_master_from_storage,
 )
+from log_helper import log_error, log_info, log_warn
 from storage import FOLDER_INCOMING_RACE, FOLDER_MASTER, get_storage
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -543,7 +544,7 @@ def _sync_master_and_invalidate_if_changed(
         elif synced.get("reports_synced"):
             _on_storage_reports_updated()
     except Exception as exc:
-        print(f"⚠️ [STORAGE] Master sync check failed: {exc}")
+        log_error("STORAGE", f"Master sync check failed: {exc}")
 
 
 def _on_storage_reports_updated() -> None:
@@ -563,7 +564,7 @@ def _run_storage_fetch(trigger_rebuild: bool = True) -> Dict[str, Any]:
         try:
             get_base_data_and_model()
         except Exception as e:
-            print(f"⚠️ [STORAGE] Model reload after ingestion failed: {e}")
+            log_error("MODEL", f"Model reload after ingestion failed: {e}")
     return result
 
 
@@ -571,19 +572,19 @@ def _storage_poll_loop() -> None:
     interval = int(os.getenv("STORAGE_POLL_INTERVAL_SECONDS", "300"))
     if interval <= 0:
         return
-    print(f"⏱️ [STORAGE] Python background poller started (every {interval}s, backend={os.getenv('STORAGE_BACKEND', 'local')}).")
+    log_info("STORAGE", f"Background poller started (interval={interval}s, backend={os.getenv('STORAGE_BACKEND', 'local')})")
     if _poll_stop_event.wait(interval):
         return
     while not _poll_stop_event.is_set():
         try:
             res = _run_storage_fetch()
             if res.get("saved") or res.get("errors") or res.get("warnings"):
-                print(
-                    f"📦 [STORAGE] Poll complete: saved={res.get('saved')}, "
-                    f"skipped={res.get('skipped')}, errors={res.get('errors')}"
+                log_info(
+                    "STORAGE",
+                    f"Poll ingestion result: saved={res.get('saved')} skipped={res.get('skipped')} errors={res.get('errors')}",
                 )
         except Exception as exc:
-            print(f"⚠️ [STORAGE] Background poll error: {exc}")
+            log_error("STORAGE", f"Background poll error: {exc}")
         if _poll_stop_event.wait(interval):
             break
 
@@ -601,12 +602,12 @@ def get_base_data_and_model(force_reload: bool = False):
                 if sync_res.get("bsm_synced"):
                     _cached_raw_bsm_rows = None
             except Exception as sync_err:
-                print(f"⚠️ [STORAGE] Storage master sync skipped/failed ({sync_err}); using local files if present.")
+                log_warn("STORAGE", f"Storage master sync skipped/failed ({sync_err}); using local files if present")
         if not os.path.exists(bsm_path):
             _clear_all_master_memory_caches()
             return None, None
         if needs_reload and os.path.exists(bsm_path):
-            print(f"📂 [BACKEND] Loading baseline historical BSM dataset from {bsm_path}...")
+            log_info("MODEL", f"Loading baseline BSM dataset from {bsm_path}")
             validate_bsm_file(bsm_path)
             raw_bsm = load_bsm(bsm_path)
             _cached_raw_bsm_rows = None
@@ -650,9 +651,10 @@ def get_base_data_and_model(force_reload: bool = False):
                 "trained_at": datetime.now().isoformat(),
                 "trained_data_version": _trained_data_version,
             }
-            print(
-                f"✅ [BACKEND] Hybrid RatingModel ready! ({len(_cached_bsm)} entries, "
-                f"{len(_cached_ev)} report events, {min_date} to {max_date}, v={_trained_data_version})"
+            log_info(
+                "MODEL",
+                f"Hybrid RatingModel ready: entries={len(_cached_bsm)} report_events={len(_cached_ev)} "
+                f"range={min_date}..{max_date} version={_trained_data_version}",
             )
 
         return _cached_bsm, _cached_model
@@ -661,12 +663,18 @@ def get_base_data_and_model(force_reload: bool = False):
 @app.on_event("startup")
 def startup_event():
     global _poll_thread
+    backend = (os.getenv("STORAGE_BACKEND") or "local").strip().lower()
+    interval = os.getenv("STORAGE_POLL_INTERVAL_SECONDS", "300")
+    log_info("STARTUP", f"HRA Python backend starting (storage_backend={backend}, poll_interval_s={interval})")
     # Ephemeral disk recovery: restore master/ and rebuild staged copies from incoming/* before loading model
     try:
         _run_storage_fetch(trigger_rebuild=False)
     except Exception as exc:
-        print(f"⚠️ [STORAGE] Startup recovery skipped/failed ({exc}); continuing with local state.")
-    get_base_data_and_model()
+        log_error("STARTUP", f"Startup storage recovery failed: {exc}")
+    try:
+        get_base_data_and_model()
+    except Exception as exc:
+        log_error("STARTUP", f"Startup model initialization failed: {exc}")
     if _poll_thread is None or not _poll_thread.is_alive():
         _poll_stop_event.clear()
         _poll_thread = threading.Thread(target=_storage_poll_loop, daemon=True, name="hra-storage-poller")
@@ -676,6 +684,7 @@ def startup_event():
 @app.on_event("shutdown")
 def shutdown_event():
     _poll_stop_event.set()
+    log_info("SHUTDOWN", "HRA Python backend shutting down")
 
 
 @app.post("/api/upload-master")
@@ -1156,7 +1165,7 @@ def append_day_reports(payload: AppendDayReportsPayload):
         try:
             _run_storage_fetch(trigger_rebuild=False)
         except Exception as fetch_exc:
-            print(f"⚠️ [REPORTS] Pre-append storage fetch warning: {fetch_exc}")
+            log_warn("REPORTS", f"Pre-append storage fetch warning: {fetch_exc}")
         all_results = []
         all_warnings: List[str] = []
         modified_any = False
@@ -1177,8 +1186,10 @@ def append_day_reports(payload: AppendDayReportsPayload):
             "results": all_results,
         }
     except ValueError as ve:
+        log_error("REPORTS", f"Pre-rating report append invalid input: {ve}")
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as exc:
+        log_error("REPORTS", f"Pre-rating report append failed: {exc}")
         raise HTTPException(status_code=500, detail=f"Master report pre-rating append failed: {exc}")
 
 
@@ -1197,14 +1208,16 @@ def finalize_day_reports(payload: FinalizeDayReportsPayload):
         try:
             _run_storage_fetch(trigger_rebuild=False)
         except Exception as fetch_exc:
-            print(f"⚠️ [REPORTS] Pre-finalize storage fetch warning: {fetch_exc}")
+            log_warn("REPORTS", f"Pre-finalize storage fetch warning: {fetch_exc}")
         return finalize_day_reports_in_master(
             payload.race_date,
             on_reports_updated=_on_storage_reports_updated,
         )
     except ValueError as ve:
+        log_error("REPORTS", f"Finalize day reports invalid input: {ve}")
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as exc:
+        log_error("REPORTS", f"Finalize day reports failed: {exc}")
         raise HTTPException(status_code=500, detail=f"Master report append failed: {exc}")
 
 
@@ -1214,17 +1227,25 @@ def sync_confirmed_race(payload: Dict[str, Any]):
     Appends confirmed handicapper race rows directly to Master BSM.xlsx under lock,
     marks the model as needing a rebuild via _data_version, and NEVER retrains inside confirm.
     """
+    venue = payload.get("venue", "BNG")
+    r_no = payload.get("race_no")
     try:
         append_res = append_confirmed_race_to_bsm(payload)
     except ValueError as ve:
+        log_error("BSM", f"Confirm sync rejected for {venue} Race #{r_no}: {ve}")
         raise HTTPException(status_code=400, detail=str(ve))
     except FileNotFoundError as fe:
+        log_error("BSM", f"Confirm sync missing Master BSM for {venue} Race #{r_no}: {fe}")
         raise HTTPException(status_code=404, detail=str(fe))
     except Exception as exc:
+        log_error("BSM", f"Confirm sync failed for {venue} Race #{r_no}: {exc}")
         raise HTTPException(status_code=500, detail=f"Master BSM append failed: {exc}")
 
-    venue = payload.get("venue", "BNG")
-    r_no = payload.get("race_no")
+    log_info(
+        "BSM",
+        f"Confirmed race synced: venue={venue} race_no={r_no} date={payload.get('race_date')} "
+        f"appended={append_res['appended_rows']} skipped={append_res['skipped_rows']}",
+    )
     with _version_lock:
         needs_rebuild = _data_version != _trained_data_version
 
@@ -1408,6 +1429,7 @@ def storage_fetch_now(check_current_race: bool = False):
             "status": status,
         }
     except Exception as exc:
+        log_error("STORAGE", f"/api/storage/fetch-now failed: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1716,6 +1738,7 @@ def get_model_accuracy(split: str = "2026-05-01"):
                 "needs_rebuild": dv != tv,
             }
         except Exception as exc:
+            log_error("ACCURACY", f"Hold-out validation failed: {exc}")
             raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1764,8 +1787,10 @@ def predict_meeting(payload: MeetingPayload):
     Rates an entire meeting by building the DataFrame identically to client's load_bwm()
     and training strictly on master rows dated BEFORE each target race day.
     """
+    t0 = time.monotonic()
     bsm, model = get_base_data_and_model()
     if bsm is None or model is None:
+        log_error("RATING", "endpoint=/api/predict-meeting failed: Historical BSM master dataset is not loaded")
         raise HTTPException(
             status_code=500,
             detail="Historical BSM master dataset is not loaded.",
@@ -1829,6 +1854,13 @@ def predict_meeting(payload: MeetingPayload):
                 "status": "RATED" if r["runner"] else "UNCHANGED",
             })
 
+        race_dates = sorted({str(e.racedate)[:10] for e in payload.entries if e.racedate})
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        log_info(
+            "RATING",
+            f"endpoint=/api/predict-meeting dates={','.join(race_dates)} horses={len(results)} "
+            f"report_events={len(ev)} elapsed_ms={elapsed_ms}",
+        )
         return {
             "success": True,
             "total_horses": len(results),
@@ -1837,6 +1869,7 @@ def predict_meeting(payload: MeetingPayload):
         }
 
     except Exception as exc:
+        log_error("RATING", f"endpoint=/api/predict-meeting failed: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1854,6 +1887,7 @@ async def rate_meeting(
     BTC hybrid model, incorporating any uploaded Stipe, Vet, Starter, and
     Incidence reports.
     """
+    t0 = time.monotonic()
     temp_dir = tempfile.mkdtemp()
     try:
         bwm_path = os.path.join(temp_dir, race_file.filename)
@@ -1957,6 +1991,8 @@ async def rate_meeting(
                     "remark": e["text"],
                 })
 
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        log_info("RATING", f"endpoint=/api/rate horses={len(results)} report_events={len(evidence)} elapsed_ms={elapsed_ms}")
         return {
             "success": True,
             "total_horses": len(results),
@@ -1965,6 +2001,7 @@ async def rate_meeting(
         }
 
     except Exception as exc:
+        log_error("RATING", f"endpoint=/api/rate failed: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)

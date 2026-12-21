@@ -11,10 +11,12 @@ import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.EXPORT_REPORTS, session);
 
     const { searchParams } = new URL(request.url);
@@ -304,7 +306,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("MIS Excel export error:", error);
+    logServerError({ route: "/api/mis/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Failed to export MIS report" },
       { status: error.status || 500 }

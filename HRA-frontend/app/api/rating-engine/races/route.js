@@ -18,10 +18,12 @@ import {
   formatReportRemarksForEntry,
   fetchHorseHistorySummary,
 } from "@/lib/rating/pythonData";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_RATING_ENGINE, session);
 
     // Trigger Python backend storage fetch (when cold or cooldown elapsed) -> pending-sync -> DB import
@@ -395,7 +397,7 @@ export async function GET(request) {
 
     return NextResponse.json(payload);
   } catch (error) {
-    console.error("Failed to fetch rating engine races:", error);
+    logServerError({ route: "/api/rating-engine/races", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Internal server error while fetching races" },
       { status: error.status || 500 }

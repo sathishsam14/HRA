@@ -15,10 +15,12 @@ import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_MIS, session);
 
     const { searchParams } = new URL(request.url);
@@ -221,7 +223,7 @@ export async function GET(request) {
 
     return NextResponse.json(payload);
   } catch (error) {
-    console.error("MIS report fetch error:", error);
+    logServerError({ route: "/api/mis", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Failed to fetch MIS report records" },
       { status: error.status || 500 }

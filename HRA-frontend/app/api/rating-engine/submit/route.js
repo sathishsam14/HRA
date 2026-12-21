@@ -11,6 +11,7 @@ import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { resetStorageFetchCooldown } from "@/lib/storageSync";
 import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "@/lib/auditLog";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function POST(request) {
   let session = null;
@@ -430,8 +431,8 @@ export async function POST(request) {
       reportAppendDetails,
     });
   } catch (error) {
-    console.error("Submit race error:", error);
     const status = error.status || 500;
+    logServerError({ route: "/api/rating-engine/submit", role: session?.role, status, error });
     if (status >= 500 || !error.status) {
       const safeErr = sanitizeAuditErrorMessage(error);
       await safeWriteAuditLog({

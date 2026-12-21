@@ -10,6 +10,7 @@ import {
   summarizeAuditRow,
   sanitizeAuditJson,
 } from "@/lib/auditLog";
+import { logServerError } from "@/lib/serverLogger";
 
 function formatIST(dateObj) {
   if (!dateObj) return "—";
@@ -48,8 +49,9 @@ function parseIstDateBoundary(dateStr, isEnd = false) {
 }
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_AUDIT, session);
 
     const isAdmin = session?.role === "ADMIN";
@@ -496,7 +498,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("Audit log fetch error:", error);
+    logServerError({ route: "/api/audit", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Failed to fetch audit log records" },
       { status: error.status || 500 }

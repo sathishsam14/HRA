@@ -9,10 +9,12 @@ import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.EXPORT_REPORTS, session);
 
     const { searchParams } = new URL(request.url);
@@ -304,7 +306,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("Failed to export Excel ratings:", error);
+    logServerError({ route: "/api/rating-engine/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Internal server error while exporting Excel" },
       { status: error.status || 500 }
