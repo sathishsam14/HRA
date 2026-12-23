@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { getSession, shouldUseSecureCookies, SESSION_COOKIE_NAME } from "@/lib/auth";
 import { safeWriteAuditLog, AUDIT_ACTIONS } from "@/lib/auditLog";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function POST(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
 
     if (session?.id) {
       await safeWriteAuditLog({
@@ -36,7 +38,7 @@ export async function POST(request) {
 
     return response;
   } catch (error) {
-    console.error("Logout error:", error);
+    logServerError({ route: "/api/auth/logout", role: session?.role, status: 500, error });
     return NextResponse.json(
       { error: "Failed to process logout" },
       { status: 500 }

@@ -8,6 +8,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { rateMeeting } from "@/lib/rate";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "@/lib/auditLog";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function POST(request) {
   let session = null;
@@ -71,8 +72,8 @@ export async function POST(request) {
       earlierUnconfirmedDays,
     });
   } catch (error) {
-    console.error("Re-rate error:", error);
     const status = error.status || 500;
+    logServerError({ route: "/api/rating-engine/re-rate", role: session?.role, status, error });
     if (status >= 500 || !error.status) {
       const safeErr = sanitizeAuditErrorMessage(error);
       await safeWriteAuditLog({

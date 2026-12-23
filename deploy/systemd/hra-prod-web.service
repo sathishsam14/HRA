@@ -15,8 +15,8 @@ RestartSec=5
 TimeoutStopSec=30
 NoNewPrivileges=true
 PrivateTmp=true
-StandardOutput=journal
-StandardError=journal
+StandardOutput=append:/var/log/hra/prod-web.log
+StandardError=append:/var/log/hra/prod-web.log
 SyslogIdentifier=hra-prod-web
 
 [Install]

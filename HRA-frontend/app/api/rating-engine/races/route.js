@@ -18,10 +18,12 @@ import {
   formatReportRemarksForEntry,
   fetchHorseHistorySummary,
 } from "@/lib/rating/pythonData";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_RATING_ENGINE, session);
 
     // Trigger Python backend storage fetch (when cold or cooldown elapsed) -> pending-sync -> DB import
@@ -93,10 +95,19 @@ export async function GET(request) {
       ).filter(Boolean).sort();
       const raceTypes = Array.from(new Set(allRaces.map((r) => (r.raceType === "TERMS" ? "Terms" : "Handicap")))).filter(Boolean);
 
-      // The race list depends on the chosen date
-      const racesForDate = dateFilter && dateFilter !== "ALL"
-        ? allRaces.filter((r) => r.raceDate.toISOString().slice(0, 10) === dateFilter)
-        : allRaces;
+      const selectedDates =
+        dateFilter && dateFilter !== "ALL"
+          ? dateFilter
+              .split(",")
+              .map((s) => s.trim())
+              .filter((s) => s && s !== "ALL")
+          : [];
+
+      // The race list depends on the chosen date(s)
+      const racesForDate =
+        selectedDates.length > 0
+          ? allRaces.filter((r) => selectedDates.includes(r.raceDate.toISOString().slice(0, 10)))
+          : allRaces;
       const raceNos = Array.from(new Set(racesForDate.map((r) => r.raceNo))).sort((a, b) => a - b);
 
       const categories = Array.from(new Set(allRaces.map((r) => r.category))).filter(Boolean);
@@ -120,10 +131,14 @@ export async function GET(request) {
 
       const where = {};
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
-      if (dateFilter && dateFilter !== "ALL") {
-        const d = new Date(dateFilter);
-        if (!isNaN(d.getTime())) {
-          where.raceDate = d;
+      if (selectedDates.length > 0) {
+        const parsedDates = selectedDates
+          .map((s) => new Date(s))
+          .filter((d) => !isNaN(d.getTime()));
+        if (parsedDates.length === 1) {
+          where.raceDate = parsedDates[0];
+        } else if (parsedDates.length > 1) {
+          where.raceDate = { in: parsedDates };
         }
       } else if (statusFilter === "ALL" && allRaces.length > 0) {
         where.raceDate = allRaces[allRaces.length - 1].raceDate;
@@ -395,7 +410,7 @@ export async function GET(request) {
 
     return NextResponse.json(payload);
   } catch (error) {
-    console.error("Failed to fetch rating engine races:", error);
+    logServerError({ route: "/api/rating-engine/races", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Internal server error while fetching races" },
       { status: error.status || 500 }

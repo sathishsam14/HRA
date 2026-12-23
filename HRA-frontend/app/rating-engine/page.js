@@ -98,7 +98,7 @@ function RatingEngineContent() {
 
   // Filter state
   const [venueFilter, setVenueFilter] = useState("ALL");
-  const [dateFilter, setDateFilter] = useState("ALL");
+  const [dateFilter, setDateFilter] = useState([]);
   const [raceTypeFilter, setRaceTypeFilter] = useState("ALL");
   const [raceNoFilter, setRaceNoFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
@@ -166,21 +166,44 @@ function RatingEngineContent() {
     Array.isArray(initialRatingCached?.loadedReportSources) ? initialRatingCached.loadedReportSources : []
   );
 
-  const isFetchingRacesRef = useRef(false);
+  const inFlightPromiseRef = useRef(null);
+  const queuedReloadRef = useRef(null);
+  const slowRetryTimerRef = useRef(null);
+  const slowRetryStepRef = useRef(0);
+  const isUnmountedRef = useRef(false);
 
   const clearClientRatingCache = useCallback(() => {
     invalidateAllScreenCaches();
   }, []);
 
-  // Fetch races from server with instant shared SWR cache on module switch
+  // Fetch races from server with single-flight guard and backoff retry on slow timeouts
   const loadRaces = async (forceRefresh = false, { silent = false } = {}) => {
-    if (silent && isFetchingRacesRef.current) {
+    if (isUnmountedRef.current) {
       return;
+    }
+
+    if (inFlightPromiseRef.current) {
+      if (silent) {
+        return inFlightPromiseRef.current;
+      }
+      if (slowRetryTimerRef.current) {
+        clearTimeout(slowRetryTimerRef.current);
+        slowRetryTimerRef.current = null;
+      }
+      slowRetryStepRef.current = 0;
+      queuedReloadRef.current = { forceRefresh: Boolean(forceRefresh) };
+      return inFlightPromiseRef.current;
+    }
+
+    if (slowRetryTimerRef.current) {
+      clearTimeout(slowRetryTimerRef.current);
+      slowRetryTimerRef.current = null;
     }
 
     const params = new URLSearchParams();
     if (venueFilter !== "ALL") params.set("venue", venueFilter);
-    if (dateFilter !== "ALL") params.set("raceDate", dateFilter);
+    const selectedDates = Array.isArray(dateFilter) ? dateFilter.filter(Boolean) : [];
+    if (selectedDates.length > 0) params.set("raceDate", selectedDates.join(","));
     if (raceTypeFilter !== "ALL") params.set("raceType", raceTypeFilter);
     if (raceNoFilter !== "ALL") params.set("raceNo", raceNoFilter);
     if (categoryFilter !== "ALL") params.set("category", categoryFilter);
@@ -246,64 +269,113 @@ function RatingEngineContent() {
       }
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 25000);
-    isFetchingRacesRef.current = true;
-    if (forceRefresh && !silent && races.length > 0) {
-      setRefreshing(true);
-    }
-    try {
-      // Keep loading indicator visible until storage check & processing complete whenever no active races are cached
-      if (!silent && !hasCachedData && (forceRefresh ? races.length === 0 : true)) {
-        setLoading(true);
+    const requestPromise = (async () => {
+      let slowRetryScheduled = false;
+      let queuedReloadTriggered = false;
+      if (forceRefresh && !silent && races.length > 0) {
+        setRefreshing(true);
       }
-      if (!silent) {
-        setError(null);
-      }
+      try {
+        // Keep loading indicator visible until storage check & processing complete whenever no active races are cached
+        if (!silent && !hasCachedData && (forceRefresh ? races.length === 0 : true)) {
+          setLoading(true);
+        }
+        if (!silent) {
+          setError(null);
+        }
 
-      const res = await fetch(`/api/rating-engine/races?${params.toString()}`, {
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new Error("Failed to load race data from server");
-      }
+        const res = await fetch(`/api/rating-engine/races?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (isUnmountedRef.current) {
+          return;
+        }
+        if (!res.ok) {
+          if ((res.status === 408 || res.status === 504) && !silent) {
+            const RETRY_DELAYS_MS = [5000, 10000, 15000];
+            const stepIdx = Math.min(slowRetryStepRef.current, RETRY_DELAYS_MS.length - 1);
+            const delayMs = RETRY_DELAYS_MS[stepIdx];
+            slowRetryStepRef.current = Math.min(stepIdx + 1, RETRY_DELAYS_MS.length - 1);
+            slowRetryScheduled = true;
+            slowRetryTimerRef.current = setTimeout(() => {
+              slowRetryTimerRef.current = null;
+              if (!isUnmountedRef.current) {
+                loadRacesRef.current(true);
+              }
+            }, delayMs);
+            return;
+          }
+          slowRetryStepRef.current = 0;
+          throw new Error("Failed to load race data from server");
+        }
 
-      const data = await res.json();
-      if (Array.isArray(data.races) && data.races.length > 0) {
-        const ts = setCachedEntry(cacheKey, data);
-        setLastUpdatedAt(ts);
-      } else {
-        clearClientRatingCache();
-      }
-      if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
-        applyPayload(data);
-      }
-    } catch (err) {
-      if (silent) {
-        console.warn("Silent race auto-check skipped:", err?.message || err);
-      } else {
-        console.error("Error loading races:", err);
-        if (!hasCachedData) {
-          setError(
-            err?.name === "AbortError"
-              ? "Timed out checking current race files. Please refresh to try again."
-              : err.message || "Failed to load races"
-          );
+        const data = await res.json();
+        if (isUnmountedRef.current) {
+          return;
+        }
+        slowRetryStepRef.current = 0;
+        if (Array.isArray(data.races) && data.races.length > 0) {
+          const ts = setCachedEntry(cacheKey, data);
+          setLastUpdatedAt(ts);
+        } else {
+          clearClientRatingCache();
+        }
+        if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
+          applyPayload(data);
+        }
+      } catch (err) {
+        if (isUnmountedRef.current) {
+          return;
+        }
+        slowRetryStepRef.current = 0;
+        if (silent) {
+          console.warn("Silent race auto-check skipped:", err?.message || err);
+        } else {
+          console.error("Error loading races:", err);
+          if (!hasCachedData) {
+            setError(err.message || "Failed to load races");
+          }
+        }
+      } finally {
+        if (inFlightPromiseRef.current === requestPromise) {
+          inFlightPromiseRef.current = null;
+        }
+        if (isUnmountedRef.current) {
+          queuedReloadRef.current = null;
+          if (slowRetryTimerRef.current) {
+            clearTimeout(slowRetryTimerRef.current);
+            slowRetryTimerRef.current = null;
+          }
+        } else if (queuedReloadRef.current) {
+          const next = queuedReloadRef.current;
+          queuedReloadRef.current = null;
+          queuedReloadTriggered = true;
+          loadRacesRef.current(next.forceRefresh);
+        } else if (!silent && !slowRetryScheduled && !queuedReloadTriggered) {
+          setLoading(false);
+          setRefreshing(false);
         }
       }
-    } finally {
-      clearTimeout(timeoutId);
-      isFetchingRacesRef.current = false;
-      if (!silent) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
+    })();
+
+    inFlightPromiseRef.current = requestPromise;
+    return requestPromise;
   };
 
   const loadRacesRef = useRef(loadRaces);
   loadRacesRef.current = loadRaces;
+
+  useEffect(() => {
+    isUnmountedRef.current = false;
+    return () => {
+      isUnmountedRef.current = true;
+      queuedReloadRef.current = null;
+      if (slowRetryTimerRef.current) {
+        clearTimeout(slowRetryTimerRef.current);
+        slowRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     loadRaces();
@@ -311,11 +383,17 @@ function RatingEngineContent() {
 
   // Silent background check ONLY while no races are present (stops automatically once races load)
   useEffect(() => {
-    if (loading || error || races.length > 0) return;
+    if (error || races.length > 0) return;
 
     const POLL_INTERVAL_MS = 15000;
     const runSilentCheck = () => {
+      if (isUnmountedRef.current) {
+        return;
+      }
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      if (inFlightPromiseRef.current || slowRetryTimerRef.current) {
         return;
       }
       loadRacesRef.current(true, { silent: true });
@@ -333,7 +411,7 @@ function RatingEngineContent() {
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [loading, error, races.length]);
+  }, [error, races.length]);
 
   // Selected race object
   const currentRace = useMemo(() => {
@@ -389,7 +467,8 @@ function RatingEngineContent() {
       }
     }
     if (venueFilter && venueFilter !== "ALL") params.set("venue", venueFilter);
-    if (dateFilter && dateFilter !== "ALL") params.set("raceDate", dateFilter);
+    const selectedDates = Array.isArray(dateFilter) ? dateFilter.filter(Boolean) : [];
+    if (selectedDates.length > 0) params.set("raceDate", selectedDates.join(","));
     if (raceTypeFilter && raceTypeFilter !== "ALL") params.set("raceType", raceTypeFilter);
     if (raceNoFilter && raceNoFilter !== "ALL") params.set("raceNo", raceNoFilter);
     if (categoryFilter && categoryFilter !== "ALL") params.set("category", categoryFilter);
@@ -900,20 +979,19 @@ function RatingEngineContent() {
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">RACE DATE</label>
               <FilterSelect
+                multiple
                 value={dateFilter}
                 onChange={(val) => {
-                  setDateFilter(val);
+                  setDateFilter(Array.isArray(val) ? val : []);
                   setRaceNoFilter("ALL");
                   setSelectedRaceId("ALL");
                   setSelectedHorseId(null);
                 }}
+                placeholder="All Dates"
                 ariaLabel="RACE DATE"
                 wrapperClassName="w-full xl:w-auto"
                 buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
-                options={[
-                  { value: "ALL", label: "All Dates" },
-                  ...filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) })),
-                ]}
+                options={filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) }))}
               />
             </div>
 
@@ -1215,7 +1293,7 @@ function RatingEngineContent() {
                       <td className={`md:sticky md:left-[160px] md:z-10 min-w-[140px] md:min-w-[165px] px-4 py-3 text-sm font-semibold text-slate-900 whitespace-nowrap md:shadow-[2px_0_4px_rgba(0,0,0,0.05)] ${
                         isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                       }`}>
-                        <span className={isSelected ? "text-[#2563EB]" : ""}>
+                        <span className={isOverridden ? "text-[#B45309]" : isSelected ? "text-[#2563EB]" : ""}>
                           {h.horseName}
                         </span>
                       </td>
@@ -1266,7 +1344,7 @@ function RatingEngineContent() {
                       {/* Final Rating */}
                       <td className="px-3 py-3 text-sm font-bold text-slate-900 text-right whitespace-nowrap tabular-nums">
                         <div className="flex items-center justify-end gap-1.5">
-                          <span>{effectiveRating}</span>
+                          <span className={isOverridden ? "text-[#B45309]" : ""}>{effectiveRating}</span>
                           {isOverridden && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
                               Overridden
@@ -1374,9 +1452,20 @@ function RatingEngineContent() {
                   <span className="text-[10px] text-slate-500 block font-semibold uppercase tracking-wider">
                     Recommended Change
                   </span>
-                  <span className="text-base font-bold text-slate-800">
-                    {activeHorse.recommendedChange > 0 ? `+${activeHorse.recommendedChange}` : (activeHorse.recommendedChange ?? 0)} pts
-                  </span>
+                  {(() => {
+                    const recChg = Number(activeHorse.recommendedChange ?? 0);
+                    const recColor =
+                      recChg > 0
+                        ? "text-[#166534]"
+                        : recChg < 0
+                        ? "text-[#991B1B]"
+                        : "text-[#64748B]";
+                    return (
+                      <span className={`text-base font-bold tabular-nums ${recColor}`}>
+                        {recChg > 0 ? `+${recChg}` : recChg} pts
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="px-3.5 py-1.5 rounded-lg bg-[#EFF6FF] border border-blue-200 text-right">
                   <span className="text-[10px] text-[#2563EB] block font-semibold uppercase tracking-wider">

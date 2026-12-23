@@ -18,6 +18,7 @@ export default function FilterSelect({
   menuMinWidth,
   ariaLabel,
   highlighted = false,
+  multiple = false,
 }) {
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState(null);
@@ -25,12 +26,36 @@ export default function FilterSelect({
   const menuRef = useRef(null);
   const listRef = useRef(null);
 
+  const selectedValues = useMemo(() => {
+    if (!multiple) return [];
+    if (Array.isArray(value)) {
+      return Array.from(new Set(value.map((v) => String(v)).filter((v) => v !== "" && v !== "ALL")));
+    }
+    if (value && value !== "ALL") {
+      return [String(value)];
+    }
+    return [];
+  }, [multiple, value]);
+
   const selectedOption = useMemo(() => {
+    if (multiple) return null;
     const valStr = value === null || value === undefined ? "" : String(value);
     return options.find((opt) => String(opt.value) === valStr) || null;
-  }, [options, value]);
+  }, [multiple, options, value]);
 
-  const displayLabel = selectedOption ? selectedOption.label : placeholder;
+  const displayLabel = useMemo(() => {
+    if (!multiple) {
+      return selectedOption ? selectedOption.label : placeholder;
+    }
+    if (selectedValues.length === 0) {
+      return placeholder;
+    }
+    if (selectedValues.length === 1) {
+      const match = options.find((opt) => String(opt.value) === selectedValues[0]);
+      return match ? match.label : selectedValues[0];
+    }
+    return `${selectedValues.length} dates selected`;
+  }, [multiple, selectedOption, selectedValues, options, placeholder]);
 
   const computePosition = useCallback(() => {
     if (!triggerRef.current || typeof window === "undefined") return;
@@ -108,10 +133,34 @@ export default function FilterSelect({
   }, [open, computePosition]);
 
   const handleSelect = (nextValue) => {
+    const valStr = String(nextValue);
+    if (multiple) {
+      const exists = selectedValues.includes(valStr);
+      const next = exists
+        ? selectedValues.filter((v) => v !== valStr)
+        : [...selectedValues, valStr];
+      if (typeof onChange === "function") {
+        onChange(next);
+      }
+      return;
+    }
     setOpen(false);
     if (typeof onChange === "function") {
-      onChange(String(nextValue));
+      onChange(valStr);
     }
+  };
+
+  const handleSelectAll = () => {
+    if (typeof onChange !== "function") return;
+    const allVals = options
+      .map((o) => String(o.value))
+      .filter((v) => v !== "" && v !== "ALL");
+    onChange(allVals);
+  };
+
+  const handleClear = () => {
+    if (typeof onChange !== "function") return;
+    onChange([]);
   };
 
   const baseButtonClasses = highlighted
@@ -146,20 +195,43 @@ export default function FilterSelect({
           <div
             ref={menuRef}
             style={menuStyle}
-            className="z-40 bg-white rounded-xl border border-[#CBD5E1] shadow-lg overflow-hidden"
+            className="z-40 bg-white rounded-xl border border-[#CBD5E1] shadow-lg overflow-hidden flex flex-col"
             data-testid="filter-select-menu"
           >
+            {multiple && (
+              <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/80 flex items-center justify-between gap-2 shrink-0 text-[11px]">
+                <button
+                  type="button"
+                  onClick={handleSelectAll}
+                  className="font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer"
+                >
+                  Select all
+                </button>
+                <span className="text-slate-400">
+                  {selectedValues.length === 0 ? "All" : `${selectedValues.length}/${options.length}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  className="font-semibold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
             <div
               ref={listRef}
               role="listbox"
+              aria-multiselectable={multiple || undefined}
               aria-label={ariaLabel}
-              style={{ maxHeight: menuStyle.maxHeight }}
-              className={`py-1 ${
+              className={`py-1 flex-1 min-h-0 ${
                 needsScroll ? "overflow-y-auto hra-dropdown-scroll" : "overflow-y-auto"
               }`}
             >
               {options.map((opt) => {
-                const isSelected = String(opt.value) === String(value ?? "");
+                const isSelected = multiple
+                  ? selectedValues.includes(String(opt.value))
+                  : String(opt.value) === String(value ?? "");
                 return (
                   <button
                     key={String(opt.value)}
@@ -174,8 +246,24 @@ export default function FilterSelect({
                         : "text-slate-700 hover:bg-slate-50 font-medium"
                     }`}
                   >
-                    <span className="truncate">{opt.label}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
+                    {multiple ? (
+                      <span className="flex items-center gap-2 min-w-0 flex-1">
+                        <input
+                          type="checkbox"
+                          readOnly
+                          tabIndex={-1}
+                          checked={isSelected}
+                          aria-hidden="true"
+                          className="w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] accent-[#2563EB] pointer-events-none shrink-0"
+                        />
+                        <span className="truncate">{opt.label}</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="truncate">{opt.label}</span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
+                      </>
+                    )}
                   </button>
                 );
               })}
