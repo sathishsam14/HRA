@@ -166,18 +166,33 @@ function RatingEngineContent() {
     Array.isArray(initialRatingCached?.loadedReportSources) ? initialRatingCached.loadedReportSources : []
   );
 
-  const isFetchingRacesRef = useRef(false);
+  const inFlightPromiseRef = useRef(null);
+  const queuedReloadRef = useRef(null);
   const slowRetryTimerRef = useRef(null);
+  const slowRetryStepRef = useRef(0);
   const isUnmountedRef = useRef(false);
 
   const clearClientRatingCache = useCallback(() => {
     invalidateAllScreenCaches();
   }, []);
 
-  // Fetch races from server with instant shared SWR cache on module switch
+  // Fetch races from server with single-flight guard and backoff retry on slow timeouts
   const loadRaces = async (forceRefresh = false, { silent = false } = {}) => {
-    if (silent && isFetchingRacesRef.current) {
+    if (isUnmountedRef.current) {
       return;
+    }
+
+    if (inFlightPromiseRef.current) {
+      if (silent) {
+        return inFlightPromiseRef.current;
+      }
+      if (slowRetryTimerRef.current) {
+        clearTimeout(slowRetryTimerRef.current);
+        slowRetryTimerRef.current = null;
+      }
+      slowRetryStepRef.current = 0;
+      queuedReloadRef.current = { forceRefresh: Boolean(forceRefresh) };
+      return inFlightPromiseRef.current;
     }
 
     if (slowRetryTimerRef.current) {
@@ -254,62 +269,97 @@ function RatingEngineContent() {
       }
     }
 
-    isFetchingRacesRef.current = true;
-    let slowRetryScheduled = false;
-    if (forceRefresh && !silent && races.length > 0) {
-      setRefreshing(true);
-    }
-    try {
-      // Keep loading indicator visible until storage check & processing complete whenever no active races are cached
-      if (!silent && !hasCachedData && (forceRefresh ? races.length === 0 : true)) {
-        setLoading(true);
+    const requestPromise = (async () => {
+      let slowRetryScheduled = false;
+      let queuedReloadTriggered = false;
+      if (forceRefresh && !silent && races.length > 0) {
+        setRefreshing(true);
       }
-      if (!silent) {
-        setError(null);
-      }
+      try {
+        // Keep loading indicator visible until storage check & processing complete whenever no active races are cached
+        if (!silent && !hasCachedData && (forceRefresh ? races.length === 0 : true)) {
+          setLoading(true);
+        }
+        if (!silent) {
+          setError(null);
+        }
 
-      const res = await fetch(`/api/rating-engine/races?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        if ((res.status === 408 || res.status === 504) && !silent) {
-          slowRetryScheduled = true;
-          if (!isUnmountedRef.current) {
-            slowRetryTimerRef.current = setTimeout(() => {
-              loadRacesRef.current(true);
-            }, 5000);
-          }
+        const res = await fetch(`/api/rating-engine/races?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (isUnmountedRef.current) {
           return;
         }
-        throw new Error("Failed to load race data from server");
-      }
+        if (!res.ok) {
+          if ((res.status === 408 || res.status === 504) && !silent) {
+            const RETRY_DELAYS_MS = [5000, 10000, 15000];
+            const stepIdx = Math.min(slowRetryStepRef.current, RETRY_DELAYS_MS.length - 1);
+            const delayMs = RETRY_DELAYS_MS[stepIdx];
+            slowRetryStepRef.current = Math.min(stepIdx + 1, RETRY_DELAYS_MS.length - 1);
+            slowRetryScheduled = true;
+            slowRetryTimerRef.current = setTimeout(() => {
+              slowRetryTimerRef.current = null;
+              if (!isUnmountedRef.current) {
+                loadRacesRef.current(true);
+              }
+            }, delayMs);
+            return;
+          }
+          slowRetryStepRef.current = 0;
+          throw new Error("Failed to load race data from server");
+        }
 
-      const data = await res.json();
-      if (Array.isArray(data.races) && data.races.length > 0) {
-        const ts = setCachedEntry(cacheKey, data);
-        setLastUpdatedAt(ts);
-      } else {
-        clearClientRatingCache();
-      }
-      if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
-        applyPayload(data);
-      }
-    } catch (err) {
-      if (silent) {
-        console.warn("Silent race auto-check skipped:", err?.message || err);
-      } else {
-        console.error("Error loading races:", err);
-        if (!hasCachedData) {
-          setError(err.message || "Failed to load races");
+        const data = await res.json();
+        if (isUnmountedRef.current) {
+          return;
+        }
+        slowRetryStepRef.current = 0;
+        if (Array.isArray(data.races) && data.races.length > 0) {
+          const ts = setCachedEntry(cacheKey, data);
+          setLastUpdatedAt(ts);
+        } else {
+          clearClientRatingCache();
+        }
+        if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
+          applyPayload(data);
+        }
+      } catch (err) {
+        if (isUnmountedRef.current) {
+          return;
+        }
+        slowRetryStepRef.current = 0;
+        if (silent) {
+          console.warn("Silent race auto-check skipped:", err?.message || err);
+        } else {
+          console.error("Error loading races:", err);
+          if (!hasCachedData) {
+            setError(err.message || "Failed to load races");
+          }
+        }
+      } finally {
+        if (inFlightPromiseRef.current === requestPromise) {
+          inFlightPromiseRef.current = null;
+        }
+        if (isUnmountedRef.current) {
+          queuedReloadRef.current = null;
+          if (slowRetryTimerRef.current) {
+            clearTimeout(slowRetryTimerRef.current);
+            slowRetryTimerRef.current = null;
+          }
+        } else if (queuedReloadRef.current) {
+          const next = queuedReloadRef.current;
+          queuedReloadRef.current = null;
+          queuedReloadTriggered = true;
+          loadRacesRef.current(next.forceRefresh);
+        } else if (!silent && !slowRetryScheduled && !queuedReloadTriggered) {
+          setLoading(false);
+          setRefreshing(false);
         }
       }
-    } finally {
-      isFetchingRacesRef.current = false;
-      if (!silent && !slowRetryScheduled) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
+    })();
+
+    inFlightPromiseRef.current = requestPromise;
+    return requestPromise;
   };
 
   const loadRacesRef = useRef(loadRaces);
@@ -319,6 +369,7 @@ function RatingEngineContent() {
     isUnmountedRef.current = false;
     return () => {
       isUnmountedRef.current = true;
+      queuedReloadRef.current = null;
       if (slowRetryTimerRef.current) {
         clearTimeout(slowRetryTimerRef.current);
         slowRetryTimerRef.current = null;
@@ -336,10 +387,13 @@ function RatingEngineContent() {
 
     const POLL_INTERVAL_MS = 15000;
     const runSilentCheck = () => {
+      if (isUnmountedRef.current) {
+        return;
+      }
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
       }
-      if (isFetchingRacesRef.current) {
+      if (inFlightPromiseRef.current || slowRetryTimerRef.current) {
         return;
       }
       loadRacesRef.current(true, { silent: true });
