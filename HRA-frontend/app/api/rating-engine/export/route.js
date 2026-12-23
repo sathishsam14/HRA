@@ -9,10 +9,12 @@ import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.EXPORT_REPORTS, session);
 
     const { searchParams } = new URL(request.url);
@@ -43,9 +45,16 @@ export async function GET(request) {
     } else {
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
       if (dateFilter && dateFilter !== "ALL") {
-        const d = new Date(dateFilter);
-        if (!isNaN(d.getTime())) {
-          where.raceDate = d;
+        const parsedDates = dateFilter
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s && s !== "ALL")
+          .map((s) => new Date(s))
+          .filter((d) => !isNaN(d.getTime()));
+        if (parsedDates.length === 1) {
+          where.raceDate = parsedDates[0];
+        } else if (parsedDates.length > 1) {
+          where.raceDate = { in: parsedDates };
         }
       }
       if (raceTypeFilter && raceTypeFilter !== "ALL") {
@@ -304,7 +313,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("Failed to export Excel ratings:", error);
+    logServerError({ route: "/api/rating-engine/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Internal server error while exporting Excel" },
       { status: error.status || 500 }

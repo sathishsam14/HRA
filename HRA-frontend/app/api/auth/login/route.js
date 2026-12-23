@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { safeWriteAuditLog, AUDIT_ACTIONS } from "@/lib/auditLog";
+import { logServerError } from "@/lib/serverLogger";
 import {
   verifyPassword,
   createSessionToken,
@@ -180,7 +181,7 @@ export async function POST(request) {
 
     return response;
   } catch (error) {
-    console.error("Login error:", error);
+    logServerError({ route: "/api/auth/login", role: null, status: 500, error });
     return NextResponse.json(
       { error: "An unexpected error occurred during login" },
       { status: 500 }

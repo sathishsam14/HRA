@@ -1,0 +1,13 @@
+/var/log/hra/*.log {
+    su hra hra
+    daily
+    rotate 90
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    dateext
+    dateformat -%Y-%m-%d
+    create 0640 hra hra
+}

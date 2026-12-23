@@ -4,10 +4,12 @@ import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { applyOverride } from "@/lib/rate.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function POST(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.OVERRIDE_RATING, session);
 
     const body = await request.json().catch(() => ({}));
@@ -150,8 +152,8 @@ export async function POST(request) {
       decidedAt: overrideResult.override.at.toISOString(),
     });
   } catch (error) {
-    console.error("Override validation error:", error);
     const status = error.status || 400;
+    logServerError({ route: "/api/rating-engine/override", role: session?.role, status, error });
     return NextResponse.json(
       { error: error.message || "Failed to validate override" },
       { status }

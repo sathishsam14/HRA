@@ -82,6 +82,13 @@ npm ci
 npx prisma generate
 npx next build
 
+echo "==> Ensuring /var/log/hra and /var/log/hra/support exist (hra:hra, 750)..."
+if [[ ! -d /var/log/hra/support ]]; then
+  sudo mkdir -p /var/log/hra /var/log/hra/support
+  sudo chown hra:hra /var/log/hra /var/log/hra/support
+  sudo chmod 750 /var/log/hra /var/log/hra/support
+fi
+
 echo "==> Restarting systemd services (${API_SERVICE}, ${WEB_SERVICE})..."
 sudo systemctl restart "$API_SERVICE"
 sudo systemctl restart "$WEB_SERVICE"
@@ -91,7 +98,7 @@ sleep 3
 systemctl is-active --quiet "$API_SERVICE" || { echo "ERROR: ${API_SERVICE} failed to start" >&2; exit 1; }
 systemctl is-active --quiet "$WEB_SERVICE" || { echo "ERROR: ${WEB_SERVICE} failed to start" >&2; exit 1; }
 
-curl -fsS -o /dev/null "http://127.0.0.1:${API_PORT}/health" || echo "WARN: API /health not ready yet (check journalctl -u ${API_SERVICE})"
-curl -fsS -o /dev/null "http://127.0.0.1:${WEB_PORT}/login" || echo "WARN: Web /login not ready yet (check journalctl -u ${WEB_SERVICE})"
+curl -fsS -o /dev/null "http://127.0.0.1:${API_PORT}/health" || echo "WARN: API /health not ready yet (check /var/log/hra/${ENV_NAME}-api.log)"
+curl -fsS -o /dev/null "http://127.0.0.1:${WEB_PORT}/login" || echo "WARN: Web /login not ready yet (check /var/log/hra/${ENV_NAME}-web.log)"
 
 echo "==> Deploy complete (${ENV_NAME^^}: ${NEW_COMMIT}). Previous commit was ${PREV_COMMIT}."

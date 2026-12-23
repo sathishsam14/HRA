@@ -50,6 +50,7 @@ from storage import (
     StorageItem,
     get_storage,
 )
+from log_helper import log_error, log_info, log_warn
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -358,7 +359,7 @@ def sync_master_from_storage(
                 except Exception as e:
                     if os.path.exists(tmp_dl):
                         os.remove(tmp_dl)
-                    print(f"⚠️ [STORAGE] Failed to sync master/BSM.xlsx: {e}")
+                    log_error("STORAGE", f"Failed to sync master/BSM.xlsx: {e}")
             elif not prev_bsm and os.path.isfile(bsm_path):
                 sync_meta["bsm"] = {
                     "id": bsm_item.id,
@@ -429,7 +430,7 @@ def sync_master_from_storage(
                     except Exception as e:
                         if os.path.exists(tmp_dl):
                             os.remove(tmp_dl)
-                        print(f"⚠️ [STORAGE] Failed to sync master report for {src}: {e}")
+                        log_error("STORAGE", f"Failed to sync master report for {src}: {e}")
                 elif not prev_rep and os.path.isfile(local_dst):
                     sync_meta[src] = {
                         "id": found_item.id,
@@ -516,10 +517,19 @@ def ack_pending_db_sync(
                             st = storage or get_storage()
                         item = StorageItem(**rec["storage_item"])
                         st.move(item, FOLDER_PROCESSED)
+                        log_info(
+                            "INGEST",
+                            f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                            f"type=RACE status=ACCEPTED moved_to={FOLDER_PROCESSED}",
+                        )
                     except FileNotFoundError:
                         pass
                     except Exception as e:
-                        print(f"⚠️ [STORAGE] Failed to move RACE '{rec.get('fileName')}' to processed/ after DB save: {e}")
+                        log_error(
+                            "INGEST",
+                            f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                            f"type=RACE status=ERROR reason=Failed move to processed/: {e}",
+                        )
                         remaining.append(rec)
                         continue
                     ingested_index[sha] = {
@@ -536,8 +546,17 @@ def ack_pending_db_sync(
                             st = storage or get_storage()
                         item = StorageItem(**rec["storage_item"])
                         st.move(item, FOLDER_ERROR)
-                    except Exception:
-                        pass
+                    except Exception as mv_err:
+                        log_error(
+                            "INGEST",
+                            f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                            f"type=RACE status=ERROR reason=Move to error/ failed: {mv_err}",
+                        )
+                    log_error(
+                        "INGEST",
+                        f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                        f"type=RACE status=REJECTED moved_to={FOLDER_ERROR} reason=PostgreSQL import failed",
+                    )
                     ingested_index[sha] = {
                         "name": rec.get("fileName"),
                         "role": "RACE",
@@ -727,6 +746,10 @@ def run_folder_ingestion(
                 moved_to = moved.path
             except Exception as mv_err:
                 reason = f"{reason} (move to error/ failed: {mv_err})"
+            log_error(
+                "INGEST",
+                f"file={item.name} folder={item.folder} type={file_type} status=REJECTED moved_to={moved_to} reason={reason}",
+            )
             evt = {
                 "name": item.name,
                 "folder": item.folder,
@@ -771,6 +794,10 @@ def run_folder_ingestion(
                     if sha in ingested_index and ingested_index[sha].get("status") in ("master_init", "processed") and os.path.isfile(bsm_path):
                         st.move(item, FOLDER_PROCESSED)
                         skipped_count += 1
+                        log_info(
+                            "INGEST",
+                            f"file={item.name} folder={item.folder} type=HISTORY status=SKIPPED moved_to={FOLDER_PROCESSED} reason=Duplicate SHA-256 hash",
+                        )
                         events.append({
                             "name": item.name,
                             "folder": item.folder,
@@ -809,6 +836,10 @@ def run_folder_ingestion(
                     }
                     master_changed = True
                     saved_count += 1
+                    log_info(
+                        "INGEST",
+                        f"file={item.name} folder={item.folder} type=HISTORY status=ACCEPTED moved_to={FOLDER_MASTER}/BSM.xlsx rows={len(df_bsm)}",
+                    )
 
                     sync_rec = {
                         "fileName": item.name,
@@ -876,6 +907,10 @@ def run_folder_ingestion(
                             if rec_dates and all(d in master_dates_existing for d in rec_dates):
                                 st.move(item, FOLDER_PROCESSED)
                                 skipped_count += 1
+                                log_info(
+                                    "INGEST",
+                                    f"file={item.name} folder={item.folder} type={ft_label} status=SKIPPED moved_to={FOLDER_PROCESSED} reason=Duplicate SHA-256 hash already in master",
+                                )
                                 events.append({
                                     "name": item.name,
                                     "folder": item.folder,
@@ -926,6 +961,10 @@ def run_folder_ingestion(
                             saved_count += 1
                             msg = f"First fetch: saved {len(incoming_dates)}-day {ft_label} report to master/{canon_name}."
                             moved_dest = f"{FOLDER_MASTER}/{canon_name}"
+                            log_info(
+                                "INGEST",
+                                f"file={item.name} folder={item.folder} type={ft_label} status=ACCEPTED moved_to={moved_dest} dates={len(incoming_dates)}",
+                            )
                         else:
                             # Master already exists -> check whether dates are already in master
                             master_dates: set[str] = set()
@@ -942,6 +981,10 @@ def run_folder_ingestion(
                                 )
                                 warnings.append(warn_msg)
                                 st.move(item, FOLDER_PROCESSED)
+                                log_warn(
+                                    "INGEST",
+                                    f"file={item.name} folder={item.folder} type={ft_label} status=SKIPPED moved_to={FOLDER_PROCESSED} reason={warn_msg}",
+                                )
                                 ingested_index[sha] = {
                                     "name": item.name,
                                     "role": ft_label,
@@ -994,6 +1037,10 @@ def run_folder_ingestion(
                                 f"(kept in {folder} until master merge)."
                             )
                             moved_dest = item.path
+                            log_info(
+                                "INGEST",
+                                f"file={item.name} folder={item.folder} type={ft_label} status=STAGED dates={','.join(new_dates)}",
+                            )
 
                         sync_rec = {
                             "fileName": item.name,
@@ -1076,6 +1123,10 @@ def run_folder_ingestion(
                         "at": sync_rec["at"],
                     }
                     saved_count += 1
+                    log_info(
+                        "INGEST",
+                        f"file={item.name} folder={item.folder} type=RACE status=VALIDATED rows={len(df_bwm)} awaiting_db_ack=true",
+                    )
                     events.append({
                         "name": item.name,
                         "folder": item.folder,
@@ -1478,6 +1529,7 @@ def _merge_day_reports_into_master(
                         if os.path.exists(tmp_master):
                             os.remove(tmp_master)
                         err_msg = f"Failed to upload {ft_label} master/{canon_name} to storage: {upload_err}"
+                        log_error("REPORTS", f"date={iso_date} type={ft_label} status=FAILED reason={err_msg}")
                         errors.append(err_msg)
                         results.append({
                             "source": src,
@@ -1529,6 +1581,11 @@ def _merge_day_reports_into_master(
                     prev["warnings"] = merged_warnings
                     _atomic_write_json(status_path, prev)
 
+                if modified_any:
+                    log_info(
+                        "REPORTS",
+                        f"date={iso_date} mode={'finalize' if append_missing_no_report else 'pre_rating_append'} results={len(results)} warnings={len(warnings)}",
+                    )
                 if modified_any and on_reports_updated is not None:
                     on_reports_updated()
 

@@ -6,10 +6,12 @@ import { getCachedData, invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import { syncPendingBackendToDb } from "@/lib/storageSync";
 import { rateMeeting } from "@/lib/rate.js";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_DASHBOARD, session);
 
     // Check storage when opening Dashboard so any incoming current_race file finishes processing before rendering
@@ -211,7 +213,7 @@ export async function GET(request) {
 
     return NextResponse.json(payload);
   } catch (error) {
-    console.error("Dashboard stats error:", error);
+    logServerError({ route: "/api/dashboard/stats", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Failed to load dashboard statistics" },
       { status: error.status || 500 }

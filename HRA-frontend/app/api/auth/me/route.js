@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     if (!session) {
       return NextResponse.json({ user: null });
     }
@@ -16,7 +18,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("Session fetch error:", error);
+    logServerError({ route: "/api/auth/me", role: session?.role, status: 200, error });
     return NextResponse.json({ user: null });
   }
 }

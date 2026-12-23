@@ -10,6 +10,7 @@ import {
   summarizeAuditRow,
   sanitizeAuditJson,
 } from "@/lib/auditLog";
+import { logServerError } from "@/lib/serverLogger";
 
 function formatIST(dateObj) {
   if (!dateObj) return "—";
@@ -41,8 +42,9 @@ function parseIstDateBoundary(dateStr, isEnd = false) {
 }
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.EXPORT_REPORTS, session);
 
     const isAdmin = session?.role === "ADMIN";
@@ -378,7 +380,7 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    console.error("Audit export error:", error);
+    logServerError({ route: "/api/audit/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Failed to export audit trail" },
       { status: error.status || 500 }

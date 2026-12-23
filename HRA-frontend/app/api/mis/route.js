@@ -15,10 +15,12 @@ import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
+import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
+  let session = null;
   try {
-    const session = await getSession(request);
+    session = await getSession(request);
     await requireRole(PERMISSIONS.VIEW_MIS, session);
 
     const { searchParams } = new URL(request.url);
@@ -173,10 +175,17 @@ export async function GET(request) {
         ).filter((c) => c && c !== "—").sort(),
       };
 
+      const selectedDates =
+        raceDate && raceDate !== "ALL"
+          ? raceDate
+              .split(",")
+              .map((s) => s.trim())
+              .filter((s) => s && s !== "ALL")
+          : [];
       const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
       const filtered = combinedRows.filter((r) => {
         if (venue && venue !== "ALL" && r.venue !== venue) return false;
-        if (raceDate && raceDate !== "ALL" && r.raceDate !== raceDate) return false;
+        if (selectedDates.length > 0 && !selectedDates.includes(r.raceDate)) return false;
         if (season && season !== "ALL" && r.raceSeason !== season) return false;
         if (raceType && raceType !== "ALL" && String(r.raceType).toUpperCase() !== raceType.toUpperCase()) return false;
         if (category && category !== "ALL" && r.raceCategory !== category) return false;
@@ -221,7 +230,7 @@ export async function GET(request) {
 
     return NextResponse.json(payload);
   } catch (error) {
-    console.error("MIS report fetch error:", error);
+    logServerError({ route: "/api/mis", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(
       { error: error.message || "Failed to fetch MIS report records" },
       { status: error.status || 500 }
