@@ -175,10 +175,17 @@ export async function GET(request) {
         ).filter((c) => c && c !== "—").sort(),
       };
 
+      const selectedDates =
+        raceDate && raceDate !== "ALL"
+          ? raceDate
+              .split(",")
+              .map((s) => s.trim())
+              .filter((s) => s && s !== "ALL")
+          : [];
       const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
       const filtered = combinedRows.filter((r) => {
         if (venue && venue !== "ALL" && r.venue !== venue) return false;
-        if (raceDate && raceDate !== "ALL" && r.raceDate !== raceDate) return false;
+        if (selectedDates.length > 0 && !selectedDates.includes(r.raceDate)) return false;
         if (season && season !== "ALL" && r.raceSeason !== season) return false;
         if (raceType && raceType !== "ALL" && String(r.raceType).toUpperCase() !== raceType.toUpperCase()) return false;
         if (category && category !== "ALL" && r.raceCategory !== category) return false;

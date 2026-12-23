@@ -95,10 +95,19 @@ export async function GET(request) {
       ).filter(Boolean).sort();
       const raceTypes = Array.from(new Set(allRaces.map((r) => (r.raceType === "TERMS" ? "Terms" : "Handicap")))).filter(Boolean);
 
-      // The race list depends on the chosen date
-      const racesForDate = dateFilter && dateFilter !== "ALL"
-        ? allRaces.filter((r) => r.raceDate.toISOString().slice(0, 10) === dateFilter)
-        : allRaces;
+      const selectedDates =
+        dateFilter && dateFilter !== "ALL"
+          ? dateFilter
+              .split(",")
+              .map((s) => s.trim())
+              .filter((s) => s && s !== "ALL")
+          : [];
+
+      // The race list depends on the chosen date(s)
+      const racesForDate =
+        selectedDates.length > 0
+          ? allRaces.filter((r) => selectedDates.includes(r.raceDate.toISOString().slice(0, 10)))
+          : allRaces;
       const raceNos = Array.from(new Set(racesForDate.map((r) => r.raceNo))).sort((a, b) => a - b);
 
       const categories = Array.from(new Set(allRaces.map((r) => r.category))).filter(Boolean);
@@ -122,10 +131,14 @@ export async function GET(request) {
 
       const where = {};
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
-      if (dateFilter && dateFilter !== "ALL") {
-        const d = new Date(dateFilter);
-        if (!isNaN(d.getTime())) {
-          where.raceDate = d;
+      if (selectedDates.length > 0) {
+        const parsedDates = selectedDates
+          .map((s) => new Date(s))
+          .filter((d) => !isNaN(d.getTime()));
+        if (parsedDates.length === 1) {
+          where.raceDate = parsedDates[0];
+        } else if (parsedDates.length > 1) {
+          where.raceDate = { in: parsedDates };
         }
       } else if (statusFilter === "ALL" && allRaces.length > 0) {
         where.raceDate = allRaces[allRaces.length - 1].raceDate;

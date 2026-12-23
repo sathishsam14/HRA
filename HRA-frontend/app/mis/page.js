@@ -45,7 +45,7 @@ function MisContent() {
   const { user } = useAuth();
   // Filter form state (draft inputs)
   const [filterVenue, setFilterVenue] = useState("");
-  const [filterDate, setFilterDate] = useState("");
+  const [filterDate, setFilterDate] = useState([]);
   const [filterSeason, setFilterSeason] = useState("");
   const [filterType, setFilterType] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
@@ -54,7 +54,7 @@ function MisContent() {
   // Applied filter state for query
   const [appliedFilters, setAppliedFilters] = useState({
     venue: "",
-    raceDate: "",
+    raceDate: [],
     season: "",
     raceType: "",
     category: "",
@@ -213,7 +213,9 @@ function MisContent() {
     });
 
     if (appliedFilters.venue) params.set("venue", appliedFilters.venue);
-    if (appliedFilters.raceDate) params.set("raceDate", appliedFilters.raceDate);
+    if (Array.isArray(appliedFilters.raceDate) && appliedFilters.raceDate.length > 0) {
+      params.set("raceDate", appliedFilters.raceDate.join(","));
+    }
     if (appliedFilters.season) params.set("season", appliedFilters.season);
     if (appliedFilters.raceType) params.set("raceType", appliedFilters.raceType);
     if (appliedFilters.category) params.set("category", appliedFilters.category);
@@ -346,14 +348,14 @@ function MisContent() {
   const handleReset = (e) => {
     e?.preventDefault();
     setFilterVenue("");
-    setFilterDate("");
+    setFilterDate([]);
     setFilterSeason("");
     setFilterType("");
     setFilterCategory("");
     setFilterHorseName("");
     setAppliedFilters({
       venue: "",
-      raceDate: "",
+      raceDate: [],
       season: "",
       raceType: "",
       category: "",
@@ -368,7 +370,9 @@ function MisContent() {
       setExporting(true);
       const params = new URLSearchParams();
       if (appliedFilters.venue) params.set("venue", appliedFilters.venue);
-      if (appliedFilters.raceDate) params.set("raceDate", appliedFilters.raceDate);
+      if (Array.isArray(appliedFilters.raceDate) && appliedFilters.raceDate.length > 0) {
+        params.set("raceDate", appliedFilters.raceDate.join(","));
+      }
       if (appliedFilters.season) params.set("season", appliedFilters.season);
       if (appliedFilters.raceType) params.set("raceType", appliedFilters.raceType);
       if (appliedFilters.category) params.set("category", appliedFilters.category);
@@ -467,15 +471,14 @@ function MisContent() {
                 Race Date
               </label>
               <FilterSelect
+                multiple
                 value={filterDate}
                 onChange={setFilterDate}
+                placeholder="All Dates"
                 ariaLabel="Race Date"
                 wrapperClassName="w-full"
                 buttonClassName="w-full h-11 xl:h-10 px-3"
-                options={[
-                  { value: "", label: "All Dates" },
-                  ...filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) })),
-                ]}
+                options={filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) }))}
               />
             </div>
 
@@ -872,11 +875,15 @@ function MisContent() {
                         {h.distance}
                       </td>
                       {/* 9. Current Rating */}
-                      <td className="px-3 py-2 whitespace-nowrap text-right tabular-nums text-slate-800">
+                      <td className={`px-3 py-2 whitespace-nowrap text-right tabular-nums ${
+                        h.overridden ? "font-bold text-[#B45309]" : "text-slate-800"
+                      }`}>
                         {h.currentRating}
                       </td>
                       {/* 10. Horse Name */}
-                      <td className="px-4 py-2 whitespace-nowrap font-semibold text-slate-900">
+                      <td className={`px-4 py-2 whitespace-nowrap font-semibold ${
+                        h.overridden ? "text-[#B45309]" : "text-slate-900"
+                      }`}>
                         {h.horseName}
                       </td>
                       {/* 11. Horse Weight */}
@@ -1130,7 +1137,31 @@ function MisContent() {
                 <p className="text-sm text-slate-800 leading-relaxed font-normal">
                   {selectedRow.horseName} placed {selectedRow.placing}
                   {getOrdinal(selectedRow.placing)} at {selectedRow.venue} on {selectedRow.raceDateFormatted || selectedRow.raceDate}.
-                  Recommended rating: {selectedRow.recommendedRating}, official ratified rating: {selectedRow.finalRating} ({selectedRow.finalChange}).
+                  Recommended rating: {selectedRow.recommendedRating}, official ratified rating: {selectedRow.finalRating} (
+                  {(() => {
+                    const chgNum = parseFloat(String(selectedRow.finalChange).replace("+", ""));
+                    const isPos = !isNaN(chgNum) && chgNum > 0;
+                    const isNeg = !isNaN(chgNum) && chgNum < 0;
+                    const formatted = !isNaN(chgNum)
+                      ? isPos
+                        ? `+${chgNum}`
+                        : String(chgNum)
+                      : selectedRow.finalChange;
+                    return (
+                      <span
+                        className={`font-bold tabular-nums ${
+                          isPos
+                            ? "text-[#166534]"
+                            : isNeg
+                            ? "text-[#991B1B]"
+                            : "text-[#64748B]"
+                        }`}
+                      >
+                        {formatted}
+                      </span>
+                    );
+                  })()}
+                  ).
                 </p>
               </div>
 
@@ -1181,7 +1212,7 @@ function MisContent() {
               </div>
               <div className="flex items-center justify-between py-2.5 bg-slate-50/50 px-2 rounded">
                 <span className="text-slate-700 font-bold">Final rating</span>
-                <span className="font-bold text-base text-[#12306B]">
+                <span className={`font-bold text-base ${selectedRow.overridden ? "text-[#B45309]" : "text-[#12306B]"}`}>
                   {selectedRow.finalRating}
                 </span>
               </div>

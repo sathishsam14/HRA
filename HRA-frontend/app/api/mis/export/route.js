@@ -27,14 +27,28 @@ export async function GET(request) {
     const category = searchParams.get("category");
     const horseName = searchParams.get("horseName");
 
+    const selectedDates =
+      raceDate && raceDate !== "ALL"
+        ? raceDate
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => s && s !== "ALL")
+        : [];
+
     // Only confirmed REVIEWED races
     const raceWhere = {
       status: "REVIEWED",
     };
     if (venue && venue !== "ALL") raceWhere.venue = venue;
-    if (raceDate && raceDate !== "ALL") {
-      const d = new Date(raceDate);
-      if (!isNaN(d.getTime())) raceWhere.raceDate = d;
+    if (selectedDates.length > 0) {
+      const parsedDates = selectedDates
+        .map((s) => new Date(s))
+        .filter((d) => !isNaN(d.getTime()));
+      if (parsedDates.length === 1) {
+        raceWhere.raceDate = parsedDates[0];
+      } else if (parsedDates.length > 1) {
+        raceWhere.raceDate = { in: parsedDates };
+      }
     }
     if (season && season !== "ALL") raceWhere.season = season;
     if (raceType && raceType !== "ALL") {
@@ -229,7 +243,7 @@ export async function GET(request) {
             const key = `${String(mr.raceDate || "").slice(0, 10)}|${String(mr.raceNo ?? "")}|${String(mr.horseName || "").trim().toUpperCase()}`;
             if (dbExportKeys.has(key)) continue;
             if (venue && venue !== "ALL" && mr.venue !== venue) continue;
-            if (raceDate && raceDate !== "ALL" && mr.raceDate !== raceDate) continue;
+            if (selectedDates.length > 0 && !selectedDates.includes(mr.raceDate)) continue;
             if (season && season !== "ALL" && mr.raceSeason !== season) continue;
             if (raceType && raceType !== "ALL" && String(mr.raceType).toUpperCase() !== raceType.toUpperCase()) continue;
             if (category && category !== "ALL" && mr.raceCategory !== category) continue;

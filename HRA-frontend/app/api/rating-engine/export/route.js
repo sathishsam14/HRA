@@ -45,9 +45,16 @@ export async function GET(request) {
     } else {
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
       if (dateFilter && dateFilter !== "ALL") {
-        const d = new Date(dateFilter);
-        if (!isNaN(d.getTime())) {
-          where.raceDate = d;
+        const parsedDates = dateFilter
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s && s !== "ALL")
+          .map((s) => new Date(s))
+          .filter((d) => !isNaN(d.getTime()));
+        if (parsedDates.length === 1) {
+          where.raceDate = parsedDates[0];
+        } else if (parsedDates.length > 1) {
+          where.raceDate = { in: parsedDates };
         }
       }
       if (raceTypeFilter && raceTypeFilter !== "ALL") {
