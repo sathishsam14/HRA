@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import ExcelJS from "exceljs";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -9,7 +8,13 @@ import {
   fetchDateReportAvailability,
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
+  parseCommaSeparatedDates,
 } from "@/lib/rating/pythonData";
+import {
+  formatDdMmYyyy,
+  createStyledExcelWorkbook,
+  excelDownloadResponse,
+} from "@/lib/excelExport";
 import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
@@ -45,11 +50,9 @@ export async function GET(request) {
       }
     } else {
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
-      if (dateFilter && dateFilter !== "ALL") {
-        const parsedDates = dateFilter
-          .split(",")
-          .map((s) => s.trim())
-          .filter((s) => s && s !== "ALL")
+      const selectedDates = parseCommaSeparatedDates(dateFilter);
+      if (selectedDates.length > 0) {
+        const parsedDates = selectedDates
           .map((s) => new Date(s))
           .filter((d) => !isNaN(d.getTime()));
         if (parsedDates.length === 1) {
@@ -128,15 +131,7 @@ export async function GET(request) {
       );
     }
 
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Bangalore Turf Club - HRA Rating Engine";
-    workbook.created = new Date();
-
-    const worksheet = workbook.addWorksheet("Current Race Ratings", {
-      views: [{ state: "frozen", ySplit: 1 }],
-    });
-
-    worksheet.columns = [
+    const columns = [
       { header: "venue", key: "venue", width: 10 },
       { header: "racedate", key: "racedate", width: 14 },
       { header: "raceseason", key: "raceseason", width: 26 },
@@ -166,15 +161,13 @@ export async function GET(request) {
       { header: "Handicapper_Decision", key: "decision", width: 30 },
     ];
 
-    // Header styling
-    const headerRow = worksheet.getRow(1);
-    headerRow.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    headerRow.fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FF12306B" }, // BTC Navy
-    };
-    headerRow.alignment = { vertical: "middle", horizontal: "center" };
+    const { workbook, sheet: worksheet } = createStyledExcelWorkbook({
+      creator: "Bangalore Turf Club - HRA Rating Engine",
+      sheetName: "Current Race Ratings",
+      columns,
+      views: [{ state: "frozen", ySplit: 1 }],
+      headerAlignment: { vertical: "middle", horizontal: "center" },
+    });
 
     const getRaceExtra = await loadRaceExtrasLookup();
     const allHorseNames = races.flatMap((r) => r.entries.map((e) => e.horse?.name).filter(Boolean));
@@ -182,11 +175,7 @@ export async function GET(request) {
 
     for (const race of races) {
       const raceIsoDate = race.raceDate.toISOString().slice(0, 10);
-      const raceDateStr = race.raceDate.toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      });
+      const raceDateStr = formatDdMmYyyy(race.raceDate);
 
       for (const entry of race.entries) {
         const horse = entry.horse || {};
@@ -299,9 +288,8 @@ export async function GET(request) {
         const evData = await evRes.json();
         if (evData.success && Array.isArray(evData.evidence)) {
           for (const evRow of evData.evidence) {
-            const evDateObj = evRow.report_date ? new Date(evRow.report_date) : null;
-            const evDateFormatted = evDateObj && !isNaN(evDateObj.getTime())
-              ? evDateObj.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" })
+            const evDateFormatted = evRow.report_date
+              ? formatDdMmYyyy(evRow.report_date, evRow.report_date)
               : evRow.report_date;
             evidenceSheet.addRow({
               horse: evRow.horse,
@@ -317,21 +305,12 @@ export async function GET(request) {
       console.warn("Could not fetch report evidence from Python backend for export:", evErr.message);
     }
 
-    const buffer = await workbook.xlsx.writeBuffer();
-
     const fileName =
       raceIdParam && raceIdParam !== "ALL"
         ? `BTC_Race_${races[0]?.raceNo || "Rating"}_Export.xlsx`
         : `BTC_Current_Race_Ratings_${new Date().toISOString().slice(0, 10)}.xlsx`;
 
-    return new NextResponse(buffer, {
-      status: 200,
-      headers: {
-        "Content-Type":
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="${fileName}"`,
-      },
-    });
+    return excelDownloadResponse(workbook, fileName);
   } catch (error) {
     logServerError({ route: "/api/rating-engine/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(

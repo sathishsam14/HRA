@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import ExcelJS from "exceljs";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -12,6 +11,10 @@ import {
   formatIST,
   parseIstDateBoundary,
 } from "@/lib/auditLog";
+import {
+  createStyledExcelWorkbook,
+  excelDownloadResponse,
+} from "@/lib/excelExport";
 import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
@@ -236,49 +239,40 @@ export async function GET(request) {
       }
     }
 
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "BTC HRA Audit System";
-    workbook.created = new Date();
-
-    const sheet = workbook.addWorksheet("Audit Trail");
-
     const isOverrideExport = !isAdmin || effectiveTab === "overrides";
 
-    if (isOverrideExport) {
-      sheet.columns = [
-        { header: "Date & Time (IST)", key: "timestampIst", width: 26 },
-        { header: "User", key: "user", width: 22 },
-        { header: "Action", key: "action", width: 16 },
-        { header: "Race Date", key: "raceDate", width: 14 },
-        { header: "Race No", key: "raceNo", width: 10 },
-        { header: "Horse", key: "horseName", width: 24 },
-        { header: "Recommended Change", key: "recChange", width: 20 },
-        { header: "Final Change", key: "finalChange", width: 16 },
-        { header: "Overridden", key: "overridden", width: 14 },
-        { header: "Engine Justification", key: "engineJustification", width: 48 },
-        { header: "Override Reason", key: "reason", width: 36 },
-      ];
-    } else {
-      sheet.columns = [
-        { header: "Date & Time (IST)", key: "timestampIst", width: 26 },
-        { header: "User", key: "user", width: 24 },
-        { header: "Role", key: "role", width: 16 },
-        { header: "Action", key: "actionLabel", width: 20 },
-        { header: "Item", key: "item", width: 32 },
-        { header: "Result", key: "result", width: 12 },
-        { header: "Details", key: "details", width: 48 },
-        { header: "Reason / Notes", key: "reason", width: 36 },
-      ];
-    }
+    const columns = isOverrideExport
+      ? [
+          { header: "Date & Time (IST)", key: "timestampIst", width: 26 },
+          { header: "User", key: "user", width: 22 },
+          { header: "Action", key: "action", width: 16 },
+          { header: "Race Date", key: "raceDate", width: 14 },
+          { header: "Race No", key: "raceNo", width: 10 },
+          { header: "Horse", key: "horseName", width: 24 },
+          { header: "Recommended Change", key: "recChange", width: 20 },
+          { header: "Final Change", key: "finalChange", width: 16 },
+          { header: "Overridden", key: "overridden", width: 14 },
+          { header: "Engine Justification", key: "engineJustification", width: 48 },
+          { header: "Override Reason", key: "reason", width: 36 },
+        ]
+      : [
+          { header: "Date & Time (IST)", key: "timestampIst", width: 26 },
+          { header: "User", key: "user", width: 24 },
+          { header: "Role", key: "role", width: 16 },
+          { header: "Action", key: "actionLabel", width: 20 },
+          { header: "Item", key: "item", width: 32 },
+          { header: "Result", key: "result", width: 12 },
+          { header: "Details", key: "details", width: 48 },
+          { header: "Reason / Notes", key: "reason", width: 36 },
+        ];
 
-    const headerRow = sheet.getRow(1);
-    headerRow.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
-    headerRow.fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FF12306B" },
-    };
-    headerRow.height = 24;
+    const { workbook, sheet } = createStyledExcelWorkbook({
+      creator: "BTC HRA Audit System",
+      sheetName: "Audit Trail",
+      columns,
+      fontSize: 10,
+      headerHeight: 24,
+    });
 
     for (const log of logs) {
       const before = sanitizeAuditJson(log.before || {});
@@ -343,15 +337,10 @@ export async function GET(request) {
       }
     }
 
-    const buffer = await workbook.xlsx.writeBuffer();
-
-    return new Response(buffer, {
-      status: 200,
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="HRA_Audit_Trail_${new Date().toISOString().slice(0, 10)}.xlsx"`,
-      },
-    });
+    return excelDownloadResponse(
+      workbook,
+      `HRA_Audit_Trail_${new Date().toISOString().slice(0, 10)}.xlsx`
+    );
   } catch (error) {
     logServerError({ route: "/api/audit/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(

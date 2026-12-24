@@ -19,6 +19,7 @@ import {
   formatReportRemarksForEntry,
   fetchHorseHistorySummary,
   getMissingReportLabels,
+  parseCommaSeparatedDates,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
 import { formatDisplayDate } from "@/lib/displayFormat";
@@ -159,13 +160,7 @@ export async function GET(request) {
       ).filter(Boolean).sort();
       const raceTypes = Array.from(new Set(allRaces.map((r) => (r.raceType === "TERMS" ? "Terms" : "Handicap")))).filter(Boolean);
 
-      const selectedDates =
-        dateFilter && dateFilter !== "ALL"
-          ? dateFilter
-              .split(",")
-              .map((s) => s.trim())
-              .filter((s) => s && s !== "ALL")
-          : [];
+      const selectedDates = parseCommaSeparatedDates(dateFilter);
 
       // The race list depends on the chosen date(s)
       const racesForDate =

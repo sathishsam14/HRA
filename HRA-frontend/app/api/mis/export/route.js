@@ -2,7 +2,6 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import { NextResponse } from "next/server";
-import ExcelJS from "exceljs";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -10,7 +9,13 @@ import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
+  parseCommaSeparatedDates,
 } from "@/lib/rating/pythonData";
+import {
+  formatDdMmYyyy,
+  createStyledExcelWorkbook,
+  excelDownloadResponse,
+} from "@/lib/excelExport";
 import { logServerError } from "@/lib/serverLogger";
 
 export async function GET(request) {
@@ -27,13 +32,7 @@ export async function GET(request) {
     const category = searchParams.get("category");
     const horseName = searchParams.get("horseName");
 
-    const selectedDates =
-      raceDate && raceDate !== "ALL"
-        ? raceDate
-            .split(",")
-            .map((s) => s.trim())
-            .filter((s) => s && s !== "ALL")
-        : [];
+    const selectedDates = parseCommaSeparatedDates(raceDate);
 
     // Only confirmed REVIEWED races
     const raceWhere = {
@@ -85,14 +84,7 @@ export async function GET(request) {
       ],
     });
 
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "BTC HRA Application";
-    workbook.created = new Date();
-
-    const sheet = workbook.addWorksheet("MIS Report");
-
-    // 30 Statutory Columns matching official standard
-    sheet.columns = [
+    const columns = [
       { header: "Venue", key: "venue", width: 10 },
       { header: "Race Date", key: "raceDate", width: 14 },
       { header: "Race Season", key: "raceSeason", width: 22 },
@@ -125,16 +117,14 @@ export async function GET(request) {
       { header: "Reason Explanation for decision", key: "reasonExplanation", width: 36 },
     ];
 
-    // Header styling
-    const headerRow = sheet.getRow(1);
-    headerRow.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
-    headerRow.fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FF12306B" }, // BTC Navy
-    };
-    headerRow.alignment = { vertical: "middle", horizontal: "center" };
-    headerRow.height = 24;
+    const { workbook, sheet } = createStyledExcelWorkbook({
+      creator: "BTC HRA Application",
+      sheetName: "MIS Report",
+      columns,
+      fontSize: 10,
+      headerAlignment: { vertical: "middle", horizontal: "center" },
+      headerHeight: 24,
+    });
 
     const evidenceRes = await fetchReportEvidenceMap(
       entries.map((e) => e.horse?.name).filter(Boolean),
@@ -189,7 +179,7 @@ export async function GET(request) {
         seq: exportRows.length,
         rowData: {
           venue: r.venue || "—",
-          raceDate: r.raceDate.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }),
+          raceDate: formatDdMmYyyy(r.raceDate),
           raceSeason: r.season || "—",
           raceType: r.raceType || "—",
           raceCategory: r.category || "—",
@@ -248,10 +238,10 @@ export async function GET(request) {
             if (raceType && raceType !== "ALL" && String(mr.raceType).toUpperCase() !== raceType.toUpperCase()) continue;
             if (category && category !== "ALL" && mr.raceCategory !== category) continue;
             if (searchHorse && !String(mr.horseName).toLowerCase().includes(searchHorse)) continue;
-            const mrDateObj = mr.raceDate && mr.raceDate !== "—" ? new Date(mr.raceDate) : null;
-            const mrDateFormatted = mrDateObj && !isNaN(mrDateObj.getTime())
-              ? mrDateObj.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" })
-              : (mr.raceDateFormatted || mr.raceDate);
+            const mrDateFormatted =
+              mr.raceDate && mr.raceDate !== "—"
+                ? formatDdMmYyyy(mr.raceDate, mr.raceDateFormatted || mr.raceDate)
+                : (mr.raceDateFormatted || mr.raceDate);
             exportRows.push({
               sortDateMs: parseSortDateMs(mr.raceDate || mr.raceDateFormatted),
               sortRaceNo: parseSortNum(mr.raceNo),
@@ -310,15 +300,10 @@ export async function GET(request) {
       sheet.addRow(item.rowData);
     }
 
-    const buffer = await workbook.xlsx.writeBuffer();
-
-    return new Response(buffer, {
-      status: 200,
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="HRA_MIS_Report_${new Date().toISOString().slice(0, 10)}.xlsx"`,
-      },
-    });
+    return excelDownloadResponse(
+      workbook,
+      `HRA_MIS_Report_${new Date().toISOString().slice(0, 10)}.xlsx`
+    );
   } catch (error) {
     logServerError({ route: "/api/mis/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(

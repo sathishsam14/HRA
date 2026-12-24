@@ -188,3 +188,11 @@ export async function fetchHorseHistorySummary(entries, pythonApiUrl) {
     return { ok: false, summaries: {} };
   }
 }
+
+export function parseCommaSeparatedDates(raw) {
+  if (!raw || raw === "ALL") return [];
+  return String(raw)
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s && s !== "ALL");
+}

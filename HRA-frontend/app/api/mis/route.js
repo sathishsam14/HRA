@@ -14,6 +14,7 @@ import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
+  parseCommaSeparatedDates,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
 import { formatDisplayDate } from "@/lib/displayFormat";
@@ -172,13 +173,7 @@ export async function GET(request) {
         ).filter((c) => c && c !== "—").sort(),
       };
 
-      const selectedDates =
-        raceDate && raceDate !== "ALL"
-          ? raceDate
-              .split(",")
-              .map((s) => s.trim())
-              .filter((s) => s && s !== "ALL")
-          : [];
+      const selectedDates = parseCommaSeparatedDates(raceDate);
       const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
       const filtered = combinedRows.filter((r) => {
         if (venue && venue !== "ALL" && r.venue !== venue) return false;
