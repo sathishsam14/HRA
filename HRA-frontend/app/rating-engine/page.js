@@ -37,6 +37,13 @@ function formatDisplayDate(dateStr) {
   });
 }
 
+function formatMissingReportsText(missingLabels) {
+  const list = Array.isArray(missingLabels) ? missingLabels.filter(Boolean) : [];
+  if (list.length === 0) return "";
+  if (list.length === 1) return `${list[0]} report is missing`;
+  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} reports are missing`;
+}
+
 function formatReportDate(isoStr) {
   if (!isoStr) return null;
   const d = new Date(isoStr);
@@ -116,6 +123,8 @@ function RatingEngineContent() {
     }
   );
   const [races, setRaces] = useState(initialRatingCached?.races || []);
+  const [heldDates, setHeldDates] = useState(initialRatingCached?.heldDates || []);
+  const [reportCheckFailed, setReportCheckFailed] = useState(Boolean(initialRatingCached?.reportCheckFailed));
   const [selectedRaceId, setSelectedRaceId] = useState(() => {
     if (initialRatingCached?.races?.length > 0) return "ALL";
     return null;
@@ -218,6 +227,8 @@ function RatingEngineContent() {
         }
       );
       setRaces(data.races || []);
+      setHeldDates(Array.isArray(data.heldDates) ? data.heldDates : []);
+      setReportCheckFailed(Boolean(data.reportCheckFailed));
       if (data.patternInfo) {
         setPatternInfo(data.patternInfo);
       }
@@ -306,13 +317,20 @@ function RatingEngineContent() {
           return;
         }
         slowRetryStepRef.current = 0;
-        if (Array.isArray(data.races) && data.races.length > 0) {
+        const nextHeld = Array.isArray(data.heldDates) ? data.heldDates : [];
+        const nextCheckFailed = Boolean(data.reportCheckFailed);
+        if (Array.isArray(data.races) && data.races.length > 0 && nextHeld.length === 0 && !nextCheckFailed) {
           const ts = setCachedEntry(cacheKey, data);
           setLastUpdatedAt(ts);
         } else {
           clearClientRatingCache();
         }
-        if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
+        const hasHoldUpdate =
+          nextHeld.length > 0 ||
+          nextCheckFailed ||
+          heldDates.length > 0 ||
+          reportCheckFailed;
+        if (!silent || (Array.isArray(data.races) && data.races.length > 0) || hasHoldUpdate) {
           applyPayload(data);
         }
       } catch (err) {
@@ -373,9 +391,9 @@ function RatingEngineContent() {
     loadRaces();
   }, [venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter]);
 
-  // Silent background check ONLY while no races are present (stops automatically once races load)
+  // Silent background check while no ready races are shown OR held dates / failed check need 15s polling
   useEffect(() => {
-    if (error || races.length > 0) return;
+    if (error || (races.length > 0 && heldDates.length === 0 && !reportCheckFailed)) return;
 
     const POLL_INTERVAL_MS = 15000;
     const runSilentCheck = () => {
@@ -403,7 +421,7 @@ function RatingEngineContent() {
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [error, races.length]);
+  }, [error, races.length, heldDates.length, reportCheckFailed]);
 
   // Selected race object
   const currentRace = useMemo(() => {
@@ -1162,6 +1180,26 @@ function RatingEngineContent() {
           </div>
         </div>
 
+        {!loading && !error && races.length > 0 && heldDates.length > 0 && (
+          <div className="mx-4 sm:mx-6 mt-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  Ratings are on hold. Upload the missing daily reports to start auto-rating:
+                </p>
+                <ul className="space-y-0.5 font-medium">
+                  {heldDates.map((h) => (
+                    <li key={h.raceDate}>
+                      • {h.raceDateFormatted || formatDisplayDate(h.raceDate)}: {formatMissingReportsText(h.missingReports)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="relative z-0">
           <TableProgressBar active={loading || refreshing} />
           <div
@@ -1240,16 +1278,48 @@ function RatingEngineContent() {
               ) : currentHorses.length === 0 ? (
                 <tr>
                   <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-slate-700">
-                      {races.length === 0
-                        ? "No current races available."
-                        : "No horse data found for this race."}
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {races.length === 0
-                        ? "Current race files are ingested automatically when available."
-                        : "Please select another race from the filters above."}
-                    </p>
+                    {races.length === 0 && reportCheckFailed ? (
+                      <div className="inline-flex flex-col items-center gap-2 text-slate-700">
+                        <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
+                        <p className="text-sm font-semibold">
+                          Checking storage and verifying daily reports...
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          Waiting for backend report verification. Updates automatically.
+                        </p>
+                      </div>
+                    ) : races.length === 0 && heldDates.length > 0 ? (
+                      <div className="inline-block max-w-2xl text-left px-4 py-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div className="space-y-1 text-xs">
+                            <p className="text-sm font-semibold text-amber-950">
+                              Ratings are on hold. Upload the missing daily reports to start auto-rating:
+                            </p>
+                            <ul className="space-y-0.5 font-medium">
+                              {heldDates.map((h) => (
+                                <li key={h.raceDate}>
+                                  • {h.raceDateFormatted || formatDisplayDate(h.raceDate)}: {formatMissingReportsText(h.missingReports)}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-sm font-semibold text-slate-700">
+                          {races.length === 0
+                            ? "No current races available."
+                            : "No horse data found for this race."}
+                        </p>
+                        <p className="text-xs text-slate-400 mt-1">
+                          {races.length === 0
+                            ? "Current race files are ingested automatically when available."
+                            : "Please select another race from the filters above."}
+                        </p>
+                      </>
+                    )}
                   </td>
                 </tr>
               ) : (

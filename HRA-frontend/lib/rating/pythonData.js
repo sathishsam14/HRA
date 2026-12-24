@@ -1,4 +1,67 @@
-import { getPythonHeaders } from "../pythonApi.js";
+import { getPythonApiUrl, getPythonHeaders } from "../pythonApi.js";
+
+export const REQUIRED_REPORT_SOURCES = [
+  { key: "starter", label: "Starter" },
+  { key: "vet", label: "Veterinary" },
+  { key: "incident", label: "Incidence" },
+  { key: "stewards", label: "Stipe" },
+];
+
+export function getMissingReportLabels(dateAvailability) {
+  if (!dateAvailability || typeof dateAvailability !== "object") {
+    return REQUIRED_REPORT_SOURCES.map((s) => s.label);
+  }
+  return REQUIRED_REPORT_SOURCES.filter((s) => {
+    const srcStatus = dateAvailability[s.key];
+    return !srcStatus || srcStatus.source === "missing";
+  }).map((s) => s.label);
+}
+
+export function formatMissingReportsText(missingLabels) {
+  const list = Array.isArray(missingLabels) ? missingLabels.filter(Boolean) : [];
+  if (list.length === 0) return "";
+  if (list.length === 1) return `${list[0]} report is missing`;
+  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} reports are missing`;
+}
+
+export async function fetchDateReportAvailability(raceDates = [], pythonApiUrl = getPythonApiUrl()) {
+  const uniqueDates = Array.from(
+    new Set((raceDates || []).map((d) => String(d || "").trim().slice(0, 10)).filter(Boolean))
+  ).sort();
+  const missingByDate = new Map();
+  if (uniqueDates.length === 0) {
+    return { ok: true, dateReports: {}, missingByDate };
+  }
+
+  try {
+    const res = await fetch(`${pythonApiUrl}/api/report-evidence`, {
+      method: "POST",
+      headers: getPythonHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ horses: [], race_dates: uniqueDates }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return { ok: false, dateReports: {}, missingByDate };
+    }
+    const data = await res.json();
+    if (!data?.success || !data.date_reports || typeof data.date_reports !== "object") {
+      return { ok: false, dateReports: {}, missingByDate };
+    }
+    for (const d of uniqueDates) {
+      if (!data.date_reports[d]) {
+        return { ok: false, dateReports: {}, missingByDate };
+      }
+      const missing = getMissingReportLabels(data.date_reports[d]);
+      if (missing.length > 0) {
+        missingByDate.set(d, missing);
+      }
+    }
+    return { ok: true, dateReports: data.date_reports, missingByDate };
+  } catch {
+    return { ok: false, dateReports: {}, missingByDate };
+  }
+}
 
 export async function fetchReportEvidenceMap(horseNames, pythonApiUrl, raceDates = []) {
   const uniqueHorses = Array.from(

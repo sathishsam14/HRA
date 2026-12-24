@@ -4,7 +4,8 @@ import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getCachedData, invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
-import { syncPendingBackendToDb } from "@/lib/storageSync";
+import { fetchDateReportAvailability } from "@/lib/rating/pythonData";
+import { syncPendingBackendToDb, setHeldDatesActive } from "@/lib/storageSync";
 import { rateMeeting } from "@/lib/rate.js";
 import { logServerError } from "@/lib/serverLogger";
 
@@ -36,33 +37,32 @@ export async function GET(request) {
       });
       if (openUnratedCount > 0 || (syncRes?.hasNewStorageData && (await db.race.count({ where: { status: "OPEN" } })) > 0)) {
         const rateRes = await rateMeeting(null, session?.id ?? null).catch(() => null);
-        if (rateRes?.ok) invalidateServerCache();
+        if (rateRes?.ok && rateRes.racesRated > 0) invalidateServerCache();
       }
     }
 
     const isAdmin = session?.role === "ADMIN";
     const payload = await getCachedData("dashboard_stats", isAdmin ? "admin" : "viewer", async () => {
       const [
-        racesAwaitingReview,
+        allOpenRaces,
         racesReviewed,
-        horsesNeedingHandicapper,
         overridesThisSeason,
         lastUploadedFiles,
-        openRacesList,
         recentOverridesList,
       ] = await Promise.all([
-        // A. Races awaiting review
-        db.race.count({ where: { status: "OPEN" } }),
+        // Open races (filtered by complete daily reports below)
+        db.race.findMany({
+          where: { status: "OPEN" },
+          orderBy: [{ raceDate: "desc" }, { raceNo: "asc" }],
+          include: {
+            entries: {
+              select: { id: true },
+            },
+          },
+        }),
 
         // B. Races reviewed
         db.race.count({ where: { status: "REVIEWED" } }),
-
-        // C. Horses needing the Handicapper (entries in OPEN / unconfirmed races)
-        db.raceEntry.count({
-          where: {
-            race: { status: "OPEN" },
-          },
-        }),
 
         // D. Overrides this season
         db.decision.count({ where: { overridden: true } }),
@@ -78,18 +78,6 @@ export async function GET(request) {
           },
         }),
 
-        // F. Open races list for dashboard table
-        db.race.findMany({
-          where: { status: "OPEN" },
-          take: 8,
-          orderBy: [{ raceDate: "desc" }, { raceNo: "asc" }],
-          include: {
-            entries: {
-              select: { id: true },
-            },
-          },
-        }),
-
         // G. Recent 5 overrides from AuditLog
         db.auditLog.findMany({
           where: { action: "OVERRIDE" },
@@ -100,6 +88,36 @@ export async function GET(request) {
           },
         }),
       ]);
+
+      const openDates = Array.from(
+        new Set(allOpenRaces.map((r) => r.raceDate.toISOString().slice(0, 10)))
+      ).sort();
+      let readyOpenRaces = allOpenRaces;
+      let skipDashboardCache = false;
+      if (openDates.length > 0) {
+        const availRes = await fetchDateReportAvailability(openDates);
+        if (!availRes.ok) {
+          readyOpenRaces = [];
+          skipDashboardCache = true;
+          setHeldDatesActive(true);
+        } else {
+          readyOpenRaces = allOpenRaces.filter(
+            (r) => !availRes.missingByDate.has(r.raceDate.toISOString().slice(0, 10))
+          );
+          const hasHeld = availRes.missingByDate.size > 0;
+          skipDashboardCache = hasHeld;
+          setHeldDatesActive(hasHeld);
+        }
+      } else {
+        setHeldDatesActive(false);
+      }
+
+      // A. Races awaiting review (only ready dates)
+      const racesAwaitingReview = readyOpenRaces.length;
+      // C. Horses needing the Handicapper (entries in ready OPEN races)
+      const horsesNeedingHandicapper = readyOpenRaces.reduce((sum, r) => sum + r.entries.length, 0);
+      // F. Open races list for dashboard table
+      const openRacesList = readyOpenRaces.slice(0, 8);
 
       // Format last uploaded files
       const formattedFiles = lastUploadedFiles.map((f) => ({
@@ -198,6 +216,7 @@ export async function GET(request) {
       }
 
       return {
+        _skipCache: skipDashboardCache,
         stats: {
           racesAwaitingReview,
           racesReviewed,

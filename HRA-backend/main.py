@@ -54,6 +54,7 @@ from ingestion import (
     extract_report_structure,
     finalize_day_reports_in_master,
     get_date_report_availability,
+    get_missing_reports_by_date,
     get_pending_db_sync,
     get_storage_status_snapshot,
     run_folder_ingestion,
@@ -992,11 +993,25 @@ class AppendDayReportsPayload(BaseModel):
     race_dates: Optional[List[str]] = None
 
 
+def _format_missing_reports_msg(missing_by_date: Dict[str, List[str]]) -> str:
+    parts = []
+    for rd in sorted(missing_by_date.keys()):
+        labels = missing_by_date[rd]
+        if len(labels) == 1:
+            desc = f"{labels[0]} report is missing"
+        elif len(labels) > 1:
+            desc = f"{', '.join(labels[:-1])} and {labels[-1]} reports are missing"
+        else:
+            continue
+        parts.append(f"{rd}: {desc}")
+    return "; ".join(parts)
+
+
 @app.post("/api/append-day-reports")
 def append_day_reports(payload: AppendDayReportsPayload):
     """
-    Appends every PRESENT (staged) report type for the given race date(s) to
-    master/<type>.docx before rating runs. Missing types get no line here.
+    Appends all 4 daily reports for a race date to master/<type>.docx before
+    rating runs, only when every required report type is present for that date.
     """
     dates: List[str] = []
     if payload.race_dates:
@@ -1005,17 +1020,38 @@ def append_day_reports(payload: AppendDayReportsPayload):
         dates.append(str(payload.race_date).strip())
     unique_dates = list(dict.fromkeys(dates))
     if not unique_dates:
-        return {"success": True, "race_dates": [], "modified": False, "warnings": [], "results": []}
+        return {
+            "success": True,
+            "race_dates": [],
+            "skipped_dates": [],
+            "missing_by_date": {},
+            "modified": False,
+            "warnings": [],
+            "results": [],
+        }
 
     try:
         try:
             _run_storage_fetch(trigger_rebuild=False)
         except Exception as fetch_exc:
             log_warn("REPORTS", f"Pre-append storage fetch warning: {fetch_exc}")
+        missing_by_date = get_missing_reports_by_date(sorted(unique_dates))
         all_results = []
         all_warnings: List[str] = []
         modified_any = False
         for rd in sorted(unique_dates):
+            if rd in missing_by_date:
+                miss_labels = missing_by_date[rd]
+                warn_msg = f"Skipped master report merge for {rd}; missing: {', '.join(miss_labels)}"
+                log_warn("REPORTS", warn_msg)
+                all_warnings.append(warn_msg)
+                all_results.append({
+                    "race_date": rd,
+                    "skipped": True,
+                    "missing_reports": miss_labels,
+                    "modified": False,
+                })
+                continue
             res = append_day_reports_to_master(
                 rd,
                 on_reports_updated=_on_storage_reports_updated,
@@ -1027,6 +1063,8 @@ def append_day_reports(payload: AppendDayReportsPayload):
         return {
             "success": True,
             "race_dates": sorted(unique_dates),
+            "skipped_dates": sorted(missing_by_date.keys()),
+            "missing_by_date": missing_by_date,
             "modified": modified_any,
             "warnings": list(dict.fromkeys(all_warnings)),
             "results": all_results,
@@ -1633,6 +1671,16 @@ def predict_meeting(payload: MeetingPayload):
     and training strictly on master rows dated BEFORE each target race day.
     """
     t0 = time.monotonic()
+    race_dates = sorted({str(e.racedate)[:10] for e in payload.entries if e.racedate})
+    missing_by_date = get_missing_reports_by_date(race_dates)
+    if missing_by_date:
+        missing_msg = _format_missing_reports_msg(missing_by_date)
+        log_warn("RATING", f"endpoint=/api/predict-meeting blocked_missing_reports: {missing_msg}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ratings are on hold; missing daily reports ({missing_msg}).",
+        )
+
     bsm, model = get_base_data_and_model()
     if bsm is None or model is None:
         log_error("RATING", "endpoint=/api/predict-meeting failed: Historical BSM master dataset is not loaded")

@@ -1,5 +1,6 @@
 import { db } from "./db.js";
 import { loadRaceExtrasLookup } from "./rating/raceExtras.js";
+import { fetchDateReportAvailability } from "./rating/pythonData.js";
 import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
 import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "./auditLog.js";
 
@@ -51,14 +52,60 @@ export async function rateMeeting(tx = null, userId = null) {
   });
 
   if (openRaces.length === 0) {
-    return { ok: true, racesRated: 0, entriesRated: 0, results: [] };
+    return { ok: true, racesRated: 0, entriesRated: 0, results: [], heldDates: [], reportCheckFailed: false };
+  }
+
+  const allRaceDates = Array.from(
+    new Set(
+      openRaces
+        .map((r) => (r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null))
+        .filter(Boolean)
+    )
+  ).sort();
+
+  const pythonApiUrl = getPythonApiUrl();
+  const availCheck = await fetchDateReportAvailability(allRaceDates, pythonApiUrl);
+  if (!availCheck.ok) {
+    return {
+      ok: false,
+      racesRated: 0,
+      entriesRated: 0,
+      results: [],
+      heldDates: [],
+      reportCheckFailed: true,
+      error: "Could not verify daily report availability",
+    };
+  }
+
+  const heldDates = allRaceDates.filter((d) => availCheck.missingByDate.has(d));
+  const readyRaces = openRaces.filter((r) => {
+    const d = r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null;
+    return d && !availCheck.missingByDate.has(d);
+  });
+  const raceDates = Array.from(
+    new Set(
+      readyRaces
+        .map((r) => (r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null))
+        .filter(Boolean)
+    )
+  ).sort();
+
+  if (readyRaces.length === 0) {
+    return {
+      ok: true,
+      racesRated: 0,
+      entriesRated: 0,
+      results: [],
+      heldDates,
+      reportCheckFailed: false,
+    };
   }
 
   const meetingEntries = [];
   const entryMap = new Map();
   const getRaceExtra = await loadRaceExtrasLookup(client);
 
-  for (const race of openRaces) {
+  for (const race of readyRaces) {
     const detectedType = raceType(race.category);
     if (detectedType && race.raceType !== detectedType) {
       await client.race.update({
@@ -106,15 +153,6 @@ export async function rateMeeting(tx = null, userId = null) {
     }
   }
 
-  const raceDates = Array.from(
-    new Set(
-      openRaces
-        .map((r) => (r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null))
-        .filter(Boolean)
-    )
-  ).sort();
-
-  const pythonApiUrl = getPythonApiUrl();
   if (raceDates.length > 0) {
     try {
       const appendRes = await fetch(`${pythonApiUrl}/api/append-day-reports`, {
@@ -196,12 +234,12 @@ export async function rateMeeting(tx = null, userId = null) {
       userId: typeof userId === "number" ? userId : null,
       action: AUDIT_ACTIONS.ERROR,
       entity: "Race",
-      entityId: openRaces.map((r) => r.id).join(","),
+      entityId: readyRaces.map((r) => r.id).join(","),
       reason: safeErr,
       after: {
         scope: "Rating generation failure",
         raceDates,
-        racesAttempted: openRaces.length,
+        racesAttempted: readyRaces.length,
         message: safeErr,
       },
     });
@@ -210,6 +248,8 @@ export async function rateMeeting(tx = null, userId = null) {
       racesRated: 0,
       entriesRated: 0,
       results: [],
+      heldDates,
+      reportCheckFailed: false,
       error: "Python /api/predict-meeting did not return predictions",
     };
   }
@@ -242,21 +282,23 @@ export async function rateMeeting(tx = null, userId = null) {
   await safeWriteAuditLog({
     action: AUDIT_ACTIONS.GENERATE_RATINGS,
     entity: "Race",
-    entityId: openRaces.map((r) => r.id).join(","),
+    entityId: readyRaces.map((r) => r.id).join(","),
     userId: typeof userId === "number" ? userId : null,
-    reason: `Generated ratings for ${ratings.length} horse(s) across ${openRaces.length} race(s)`,
+    reason: `Generated ratings for ${ratings.length} horse(s) across ${readyRaces.length} race(s)`,
     after: {
-      raceIds: openRaces.map((r) => r.id),
+      raceIds: readyRaces.map((r) => r.id),
       raceDates,
-      racesRated: openRaces.length,
+      racesRated: readyRaces.length,
       entriesRated: ratings.length,
     },
   });
 
   return {
     ok: true,
-    racesRated: openRaces.length,
+    racesRated: readyRaces.length,
     entriesRated: ratings.length,
     results: ratings,
+    heldDates,
+    reportCheckFailed: false,
   };
 }

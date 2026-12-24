@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { applyOverride } from "@/lib/rate.js";
+import { fetchDateReportAvailability, formatMissingReportsText } from "@/lib/rating/pythonData.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 import { logServerError } from "@/lib/serverLogger";
 
@@ -49,6 +50,29 @@ export async function POST(request) {
     if (entry.race.status === "REVIEWED") {
       return NextResponse.json(
         { error: "Cannot modify or override an entry on a REVIEWED race" },
+        { status: 400 }
+      );
+    }
+
+    if (!entry.rating) {
+      return NextResponse.json(
+        { error: "Cannot override an entry without an automated rating" },
+        { status: 400 }
+      );
+    }
+
+    const raceIsoDate = entry.race.raceDate.toISOString().slice(0, 10);
+    const availRes = await fetchDateReportAvailability([raceIsoDate]);
+    if (!availRes.ok) {
+      return NextResponse.json(
+        { error: "Cannot verify daily reports for this race date; override is on hold" },
+        { status: 400 }
+      );
+    }
+    const missingReports = availRes.missingByDate.get(raceIsoDate);
+    if (missingReports && missingReports.length > 0) {
+      return NextResponse.json(
+        { error: `Ratings are on hold for ${raceIsoDate}: ${formatMissingReportsText(missingReports)}` },
         { status: 400 }
       );
     }

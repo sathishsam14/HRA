@@ -1225,6 +1225,29 @@ def get_date_report_availability(race_dates: List[str]) -> Dict[str, Dict[str, D
     return availability
 
 
+REPORT_DISPLAY_LABELS = {
+    "starter": "Starter",
+    "vet": "Veterinary",
+    "incident": "Incidence",
+    "stewards": "Stipe",
+}
+
+
+def get_missing_reports_by_date(race_dates: List[str]) -> Dict[str, List[str]]:
+    """Returns missing canonical report labels per ISO date using get_date_report_availability."""
+    availability = get_date_report_availability(race_dates)
+    missing: Dict[str, List[str]] = {}
+    for iso_d, per_src in availability.items():
+        labels = [
+            REPORT_DISPLAY_LABELS[src]
+            for src in ("starter", "vet", "incident", "stewards")
+            if per_src.get(src, {}).get("source") == "missing"
+        ]
+        if labels:
+            missing[iso_d] = labels
+    return missing
+
+
 def _day_ordinal(day_num: int) -> str:
     if 11 <= (day_num % 100) <= 13:
         return f"{day_num}th"

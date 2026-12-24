@@ -6,6 +6,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import {
+  fetchDateReportAvailability,
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
@@ -78,7 +79,7 @@ export async function GET(request) {
       }
     }
 
-    const races = await db.race.findMany({
+    const rawRaces = await db.race.findMany({
       where,
       include: {
         entries: {
@@ -100,6 +101,25 @@ export async function GET(request) {
         { raceNo: "asc" },
       ],
     });
+
+    const openExportDates = Array.from(
+      new Set(
+        rawRaces
+          .filter((r) => r.status === "OPEN")
+          .map((r) => r.raceDate.toISOString().slice(0, 10))
+      )
+    );
+    let races = rawRaces;
+    if (openExportDates.length > 0) {
+      const availRes = await fetchDateReportAvailability(openExportDates, getPythonApiUrl());
+      if (!availRes.ok) {
+        races = rawRaces.filter((r) => r.status !== "OPEN");
+      } else if (availRes.missingByDate.size > 0) {
+        races = rawRaces.filter(
+          (r) => r.status !== "OPEN" || !availRes.missingByDate.has(r.raceDate.toISOString().slice(0, 10))
+        );
+      }
+    }
 
     if (!races.length) {
       return NextResponse.json(
