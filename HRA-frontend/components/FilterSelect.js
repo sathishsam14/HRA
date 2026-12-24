@@ -2,11 +2,39 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Check } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Check } from "lucide-react";
 
 const ITEM_HEIGHT_PX = 32;
 const MENU_PADDING_PX = 8;
 const MAX_VISIBLE_ITEMS = 15;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const WEEKDAY_LABELS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+function parseIsoYearMonth(isoDate) {
+  if (!ISO_DATE_RE.test(String(isoDate || ""))) return null;
+  const [y, m] = String(isoDate).split("-").map(Number);
+  return { year: y, month: m - 1 };
+}
+
+function buildCalendarMonthCells(year, month) {
+  const firstDow = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const cells = [];
+  for (let i = 0; i < firstDow; i += 1) {
+    cells.push(null);
+  }
+  const yyyy = String(year).padStart(4, "0");
+  const mm = String(month + 1).padStart(2, "0");
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const dd = String(d).padStart(2, "0");
+    cells.push({ day: d, iso: `${yyyy}-${mm}-${dd}` });
+  }
+  return cells;
+}
 
 export default function FilterSelect({
   value,
@@ -19,12 +47,26 @@ export default function FilterSelect({
   ariaLabel,
   highlighted = false,
   multiple = false,
+  calendar = false,
 }) {
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState(null);
+  const [viewMonth, setViewMonth] = useState(() => {
+    const now = new Date();
+    return { year: now.getUTCFullYear(), month: now.getUTCMonth() };
+  });
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
   const listRef = useRef(null);
+
+  const availableDateSet = useMemo(() => {
+    if (!calendar) return new Set();
+    return new Set(
+      options
+        .map((o) => String(o.value))
+        .filter((v) => ISO_DATE_RE.test(v))
+    );
+  }, [calendar, options]);
 
   const selectedValues = useMemo(() => {
     if (!multiple) return [];
@@ -60,14 +102,14 @@ export default function FilterSelect({
   const computePosition = useCallback(() => {
     if (!triggerRef.current || typeof window === "undefined") return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const minW = Math.max(rect.width, menuMinWidth || 0);
+    const minW = Math.max(rect.width, menuMinWidth || (calendar ? 276 : 0));
     const viewportCap = Math.max(200, window.innerWidth - 24);
     const maxAllowedW = Math.max(minW, Math.min(360, viewportCap));
     const width = Math.min(Math.min(Math.max(rect.width, minW), maxAllowedW), viewportCap);
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
     const top = Math.max(68, rect.bottom + 4);
     const availableHeight = Math.max(160, window.innerHeight - top - 16);
-    const maxListHeight = MAX_VISIBLE_ITEMS * ITEM_HEIGHT_PX + MENU_PADDING_PX;
+    const maxListHeight = calendar ? 460 : MAX_VISIBLE_ITEMS * ITEM_HEIGHT_PX + MENU_PADDING_PX;
     const finalMaxHeight = Math.min(maxListHeight, availableHeight);
 
     setMenuStyle({
@@ -78,7 +120,7 @@ export default function FilterSelect({
       width: `${width}px`,
       maxHeight: `${finalMaxHeight}px`,
     });
-  }, [menuMinWidth]);
+  }, [menuMinWidth, calendar]);
 
   useEffect(() => {
     if (!open) return;
@@ -163,6 +205,18 @@ export default function FilterSelect({
     onChange([]);
   };
 
+  const shiftViewMonth = (delta) => {
+    setViewMonth((prev) => {
+      const d = new Date(Date.UTC(prev.year, prev.month + delta, 1));
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth() };
+    });
+  };
+
+  const calendarCells = useMemo(
+    () => (calendar ? buildCalendarMonthCells(viewMonth.year, viewMonth.month) : []),
+    [calendar, viewMonth]
+  );
+
   const baseButtonClasses = highlighted
     ? "bg-[#EFF6FF] border border-blue-300 text-[#12306B] font-bold"
     : "bg-white border border-[#CBD5E1] text-slate-800 font-medium";
@@ -177,7 +231,23 @@ export default function FilterSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          setOpen((prev) => {
+            const next = !prev;
+            if (next && calendar) {
+              const sortedSelected = [...selectedValues].filter((v) => ISO_DATE_RE.test(v)).sort();
+              const sortedAvailable = Array.from(availableDateSet).sort();
+              const anchor =
+                sortedSelected[sortedSelected.length - 1] ||
+                sortedAvailable[sortedAvailable.length - 1];
+              const parsed = parseIsoYearMonth(anchor);
+              if (parsed) {
+                setViewMonth(parsed);
+              }
+            }
+            return next;
+          });
+        }}
         className={`flex items-center justify-between gap-2 text-left rounded-lg text-xs whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-[#2563EB] cursor-pointer transition-colors ${baseButtonClasses} ${buttonClassName}`}
       >
         <span className="truncate flex-1">{displayLabel}</span>
@@ -195,9 +265,71 @@ export default function FilterSelect({
           <div
             ref={menuRef}
             style={menuStyle}
-            className="z-40 bg-white rounded-xl border border-[#CBD5E1] shadow-lg overflow-hidden flex flex-col"
+            className={`z-40 bg-white rounded-xl border border-[#CBD5E1] shadow-lg flex flex-col ${
+              calendar ? "overflow-y-auto hra-dropdown-scroll" : "overflow-hidden"
+            }`}
             data-testid="filter-select-menu"
           >
+            {calendar && (
+              <div className="p-2.5 border-b border-slate-100 bg-white shrink-0 select-none">
+                <div className="flex items-center justify-between mb-2">
+                  <button
+                    type="button"
+                    aria-label="Previous month"
+                    onClick={() => shiftViewMonth(-1)}
+                    className="p-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-xs font-semibold text-slate-800">
+                    {MONTH_NAMES[viewMonth.month]} {viewMonth.year}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next month"
+                    onClick={() => shiftViewMonth(1)}
+                    className="p-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-7 gap-0.5 text-center mb-1">
+                  {WEEKDAY_LABELS.map((wd) => (
+                    <div key={wd} className="text-[10px] font-semibold text-slate-400 py-0.5">
+                      {wd}
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-7 gap-0.5">
+                  {calendarCells.map((cell, idx) => {
+                    if (!cell) {
+                      return <div key={`empty-${idx}`} className="h-7" />;
+                    }
+                    const isAvailable = availableDateSet.has(cell.iso);
+                    const isSelected = selectedValues.includes(cell.iso);
+                    return (
+                      <button
+                        key={cell.iso}
+                        type="button"
+                        disabled={!isAvailable}
+                        aria-label={cell.iso}
+                        aria-pressed={isSelected}
+                        onClick={() => isAvailable && handleSelect(cell.iso)}
+                        className={`h-7 w-full rounded-md text-[11px] flex items-center justify-center transition-colors ${
+                          !isAvailable
+                            ? "text-slate-300 cursor-not-allowed"
+                            : isSelected
+                              ? "bg-[#2563EB] text-white font-semibold hover:bg-[#1D4ED8] cursor-pointer"
+                              : "bg-[#EFF6FF] text-[#12306B] font-semibold hover:bg-[#DBEAFE] cursor-pointer"
+                        }`}
+                      >
+                        {cell.day}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {multiple && (
               <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/80 flex items-center justify-between gap-2 shrink-0 text-[11px]">
                 <button
@@ -224,8 +356,8 @@ export default function FilterSelect({
               role="listbox"
               aria-multiselectable={multiple || undefined}
               aria-label={ariaLabel}
-              className={`py-1 flex-1 min-h-0 ${
-                needsScroll ? "overflow-y-auto hra-dropdown-scroll" : "overflow-y-auto"
+              className={`py-1 flex-1 ${calendar ? "min-h-[96px]" : "min-h-0"} ${
+                needsScroll || calendar ? "overflow-y-auto hra-dropdown-scroll" : "overflow-y-auto"
               }`}
             >
               {options.map((opt) => {

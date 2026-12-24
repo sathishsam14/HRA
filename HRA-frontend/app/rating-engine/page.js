@@ -972,6 +972,7 @@ function RatingEngineContent() {
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">RACE DATE</label>
               <FilterSelect
                 multiple
+                calendar
                 value={dateFilter}
                 onChange={(val) => {
                   setDateFilter(Array.isArray(val) ? val : []);

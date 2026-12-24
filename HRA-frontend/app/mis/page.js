@@ -471,6 +471,7 @@ function MisContent() {
               </label>
               <FilterSelect
                 multiple
+                calendar
                 value={filterDate}
                 onChange={setFilterDate}
                 placeholder="All Dates"
