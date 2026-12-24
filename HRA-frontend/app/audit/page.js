@@ -11,6 +11,7 @@ import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
 import { formatDisplayDate } from "@/lib/displayFormat";
+import { formatIST } from "@/lib/auditLog";
 import {
   Lock,
   Search,
@@ -41,28 +42,6 @@ const ADMIN_ERROR_ACTION_OPTIONS = [
   { value: "LOGIN_FAILED", label: "Failed login" },
   { value: "ERROR", label: "Error" },
 ];
-
-function formatDateTime(isoStr) {
-  if (!isoStr) return "—";
-  try {
-    const d = new Date(isoStr);
-    if (isNaN(d.getTime())) return isoStr;
-    return (
-      new Intl.DateTimeFormat("en-IN", {
-        timeZone: "Asia/Kolkata",
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: true,
-      }).format(d) + " IST"
-    );
-  } catch {
-    return isoStr;
-  }
-}
 
 function formatDateOnly(isoStr) {
   return formatDisplayDate(isoStr, { fallback: "—", timeZone: "Asia/Kolkata" });
@@ -744,7 +723,7 @@ function AuditContent() {
                                 isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                               }`}
                             >
-                              {item.atIst || formatDateTime(item.timestamp)}
+                              {item.atIst || formatIST(item.timestamp)}
                             </td>
 
                             <td className="px-4 py-3 text-xs whitespace-nowrap">
@@ -867,7 +846,7 @@ function AuditContent() {
                                 isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                               }`}
                             >
-                              {item.atIst || formatDateTime(item.timestamp)}
+                              {item.atIst || formatIST(item.timestamp)}
                             </td>
 
                             <td className="px-4 py-3 text-xs font-semibold text-slate-900 whitespace-nowrap">
@@ -1059,7 +1038,7 @@ function AuditContent() {
                     Date and time
                   </span>
                   <span className="text-xs font-bold text-slate-900 mt-1 block truncate tabular-nums">
-                    {selectedEntry.atIst || formatDateTime(selectedEntry.timestamp)}
+                    {selectedEntry.atIst || formatIST(selectedEntry.timestamp)}
                   </span>
                   <span className="text-[11px] text-emerald-600 mt-0.5 font-medium flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" /> Timestamp verified
@@ -1135,7 +1114,7 @@ function AuditContent() {
                 Date and time (IST)
               </span>
               <span className="text-xs font-bold text-slate-900 mt-1 block tabular-nums">
-                {selectedEntry.atIst || formatDateTime(selectedEntry.timestamp)}
+                {selectedEntry.atIst || formatIST(selectedEntry.timestamp)}
               </span>
             </div>
 
