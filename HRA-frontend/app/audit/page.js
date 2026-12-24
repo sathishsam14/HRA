@@ -7,14 +7,13 @@ import PageTitle from "@/components/PageTitle";
 import StepTile from "@/components/StepTile";
 import { useAuth } from "@/lib/AuthContext";
 import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
 import {
   Lock,
   Search,
   RotateCcw,
-  ChevronLeft,
-  ChevronRight,
   CheckCircle2,
   AlertTriangle,
   Loader2,
@@ -160,14 +159,14 @@ function AuditContent() {
 
   // Pagination state (server-side)
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
+  const [rowsPerPage, setRowsPerPage] = useState(25);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
   // Data rows and loading state (hydrated from user-scoped shared SWR cache when returning)
   const defaultParams = isAdmin
-    ? "tab=all&page=1&pageSize=10"
-    : "tab=overrides&page=1&pageSize=10";
+    ? "tab=all&page=1&pageSize=25"
+    : "tab=overrides&page=1&pageSize=25";
   const defaultAuditKey = buildUserCacheKey(user, "audit", defaultParams);
   const initialAuditCached = getCachedEntry(defaultAuditKey);
   const [entries, setEntries] = useState(initialAuditCached?.data?.rows || []);
@@ -189,7 +188,7 @@ function AuditContent() {
 
       if (includePagination) {
         params.set("page", String(currentPage));
-        params.set("pageSize", String(pageSize));
+        params.set("pageSize", String(rowsPerPage));
       }
 
       if (isAdmin && filtersObj.action && filtersObj.action !== "ALL") {
@@ -217,7 +216,7 @@ function AuditContent() {
 
       return params;
     },
-    [isAdmin, effectiveTab, currentPage, pageSize]
+    [isAdmin, effectiveTab, currentPage, rowsPerPage]
   );
 
   // Fetch Audit Log entries from /api/audit
@@ -946,32 +945,20 @@ function AuditContent() {
             {loading && <TableLoadingOverlay message="Loading audit records..." />}
           </div>
 
-          {/* Pagination bar */}
-          {totalPages > 1 && (
-            <div className="px-4 sm:px-6 py-3.5 bg-slate-50 border-t border-[#EEF2F6] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <div>
-                Page {currentPage} of {totalPages} ({totalCount} records)
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage <= 1}
-                  className="min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4 text-slate-600" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage >= totalPages}
-                  className="min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4 text-slate-600" />
-                </button>
-              </div>
-            </div>
-          )}
+          {/* Server-side Pagination Bar */}
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            rowsPerPage={rowsPerPage}
+            totalCount={totalCount}
+            visibleCount={entries.length}
+            loading={loading}
+            onPageChange={setCurrentPage}
+            onRowsPerPageChange={(nextRows) => {
+              setRowsPerPage(nextRows);
+              setCurrentPage(1);
+            }}
+          />
         </div>
       </div>
 

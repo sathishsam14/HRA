@@ -5,14 +5,13 @@ import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
 import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, removeCachedEntry } from "@/lib/clientCache";
 import {
   Search,
   RotateCcw,
   FileSpreadsheet,
-  ChevronLeft,
-  ChevronRight,
   Info,
   Loader2,
 } from "lucide-react";
@@ -174,30 +173,6 @@ function MisContent() {
       </div>
     );
   };
-
-  const paginationScrollRef = useRef(null);
-
-  // Auto-scroll the horizontal pagination track so the active page button remains centered.
-  // Using container.scrollTo directly ensures ONLY the pagination track scrolls,
-  // preventing ancestor containers, the table card, or the page from shifting.
-  useEffect(() => {
-    if (paginationScrollRef.current) {
-      const container = paginationScrollRef.current;
-      const activeBtn = container.querySelector(
-        `[data-page="${currentPage}"]`
-      );
-      if (activeBtn) {
-        const scrollTarget =
-          activeBtn.offsetLeft -
-          container.clientWidth / 2 +
-          activeBtn.clientWidth / 2;
-        container.scrollTo({
-          left: Math.max(0, scrollTarget),
-          behavior: "smooth",
-        });
-      }
-    }
-  }, [currentPage]);
 
   // Fetch MIS data with client-side caching (render cache immediately without blocking reload)
   const fetchMisData = useCallback(async (forceRefresh = false, retryAttempt = 0) => {
@@ -1026,84 +1001,19 @@ function MisContent() {
         </div>
 
         {/* Server-side Pagination Bar */}
-        <div className="px-4 sm:px-6 py-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
-          <div className="flex-shrink-0">
-            Showing <strong>{rows.length > 0 ? startIndex + 1 : 0}</strong> to{" "}
-            <strong>{Math.min(startIndex + rows.length, totalCount)}</strong> of{" "}
-            <strong>{totalCount}</strong> entries
-          </div>
-
-          <div className="flex flex-wrap xl:flex-nowrap items-center justify-center sm:justify-end gap-3 sm:gap-4 w-full sm:w-auto flex-shrink-0">
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <span>Rows per page:</span>
-              <select
-                value={rowsPerPage}
-                onChange={(e) => {
-                  setRowsPerPage(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="h-11 xl:h-8 px-2 bg-white border border-[#CBD5E1] rounded text-xs text-slate-800 focus:outline-none"
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={75}>75</option>
-                <option value={100}>100</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage <= 1 || loading}
-                className="flex-shrink-0 min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
-                title="Previous page"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              {/* Fixed-width horizontal side-scroll track for page numbers */}
-              <div
-                ref={paginationScrollRef}
-                onWheel={(e) => {
-                  if (paginationScrollRef.current && e.deltaY !== 0) {
-                    paginationScrollRef.current.scrollLeft += e.deltaY;
-                  }
-                }}
-                className="flex items-center gap-1 overflow-x-auto w-[168px] sm:w-[260px] md:w-[320px] py-1 px-1 scroll-smooth flex-shrink-0"
-                style={{ scrollbarWidth: "thin", scrollbarColor: "#CBD5E1 transparent" }}
-              >
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNo) => (
-                  <button
-                    key={pageNo}
-                    data-page={pageNo}
-                    type="button"
-                    onClick={() => setCurrentPage(pageNo)}
-                    disabled={loading}
-                    className={`flex-shrink-0 min-w-[44px] h-11 xl:min-w-[28px] xl:h-7 px-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
-                      currentPage === pageNo
-                        ? "bg-[#12306B] text-white"
-                        : "border border-slate-300 text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    {pageNo}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage >= totalPages || loading}
-                className="flex-shrink-0 min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
-                title="Next page"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          rowsPerPage={rowsPerPage}
+          totalCount={totalCount}
+          visibleCount={rows.length}
+          loading={loading}
+          onPageChange={setCurrentPage}
+          onRowsPerPageChange={(nextRows) => {
+            setRowsPerPage(nextRows);
+            setCurrentPage(1);
+          }}
+        />
       </div>
       </div>
 

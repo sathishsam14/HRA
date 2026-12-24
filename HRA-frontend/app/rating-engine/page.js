@@ -6,6 +6,7 @@ import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import OverrideDialog from "@/components/OverrideDialog";
 import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, invalidateAllScreenCaches } from "@/lib/clientCache";
 import { useAuth } from "@/lib/AuthContext";
@@ -458,6 +459,22 @@ function RatingEngineContent() {
 
   // Real count of horses, races, dates on screen
   const totalMatchingHorses = currentHorses.length;
+
+  // Client-side pagination for Rating Engine table
+  const [currentPage, setCurrentPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(25);
+
+  const totalPages = Math.max(1, Math.ceil(totalMatchingHorses / rowsPerPage));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * rowsPerPage;
+  const paginatedHorses = useMemo(
+    () => currentHorses.slice(startIndex, startIndex + rowsPerPage),
+    [currentHorses, startIndex, rowsPerPage]
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter, selectedRaceId]);
   const totalMatchingRaces = useMemo(() => {
     return new Set(currentHorses.map((h) => `${h.raceDate}_${h.raceNo}`)).size;
   }, [currentHorses]);
@@ -1204,7 +1221,7 @@ function RatingEngineContent() {
           <TableProgressBar active={loading || refreshing} />
           <div
             className={`hra-table-scroll relative ${
-              !loading && !error && currentHorses.length >= 5 ? "hra-table-scroll-5rows" : ""
+              !loading && !error && paginatedHorses.length >= 5 ? "hra-table-scroll-5rows" : ""
             }`}
           >
             <table className="w-full text-left border-collapse">
@@ -1323,7 +1340,7 @@ function RatingEngineContent() {
                   </td>
                 </tr>
               ) : (
-                currentHorses.map((h) => {
+                paginatedHorses.map((h) => {
                   const isSelected = activeHorse?.id === h.id;
                   const isOverridden = workingDecisions[h.id]?.overridden || h.overridden;
                   const effectiveChange = workingDecisions[h.id]?.finalChange ?? h.finalChange ?? 0;
@@ -1468,6 +1485,21 @@ function RatingEngineContent() {
         </div>
         {loading && <TableLoadingOverlay message="Checking storage & processing current race files..." />}
         </div>
+
+        {/* Pagination Bar */}
+        <TablePagination
+          currentPage={safeCurrentPage}
+          totalPages={totalPages}
+          rowsPerPage={rowsPerPage}
+          totalCount={totalMatchingHorses}
+          visibleCount={paginatedHorses.length}
+          loading={loading}
+          onPageChange={setCurrentPage}
+          onRowsPerPageChange={(nextRows) => {
+            setRowsPerPage(nextRows);
+            setCurrentPage(1);
+          }}
+        />
       </div>
       </div>
 
