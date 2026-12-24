@@ -1,11 +1,8 @@
 import { getPythonApiUrl, getPythonHeaders } from "../pythonApi.js";
+import { REPORT_SOURCES, formatMissingReportsText } from "../displayFormat.js";
 
-export const REQUIRED_REPORT_SOURCES = [
-  { key: "starter", label: "Starter" },
-  { key: "vet", label: "Veterinary" },
-  { key: "incident", label: "Incidence" },
-  { key: "stewards", label: "Stipe" },
-];
+export const REQUIRED_REPORT_SOURCES = REPORT_SOURCES;
+export { formatMissingReportsText };
 
 export function getMissingReportLabels(dateAvailability) {
   if (!dateAvailability || typeof dateAvailability !== "object") {
@@ -15,13 +12,6 @@ export function getMissingReportLabels(dateAvailability) {
     const srcStatus = dateAvailability[s.key];
     return !srcStatus || srcStatus.source === "missing";
   }).map((s) => s.label);
-}
-
-export function formatMissingReportsText(missingLabels) {
-  const list = Array.isArray(missingLabels) ? missingLabels.filter(Boolean) : [];
-  if (list.length === 0) return "";
-  if (list.length === 1) return `${list[0]} report is missing`;
-  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} reports are missing`;
 }
 
 export async function fetchDateReportAvailability(raceDates = [], pythonApiUrl = getPythonApiUrl()) {

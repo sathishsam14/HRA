@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { FileText, AlertTriangle, Activity } from "lucide-react";
 import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
+import { formatDisplayDate } from "@/lib/displayFormat";
 
 function DashboardContent() {
   const { user } = useAuth();
@@ -452,7 +453,7 @@ function DashboardContent() {
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 ml-5">
-                        {file.sizeKb} KB · {new Date(file.uploadedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })} · {file.fileType}
+                        {file.sizeKb} KB · {formatDisplayDate(file.uploadedAt)} · {file.fileType}
                       </div>
                     </div>
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0] flex-shrink-0">

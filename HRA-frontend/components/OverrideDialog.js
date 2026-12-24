@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { SlidersHorizontal, X, RotateCcw, Check } from "lucide-react";
 import { canPerform } from "@/lib/permissions";
+import { formatDisplayDate } from "@/lib/displayFormat";
 
 export default function OverrideDialog({
   isOpen,
@@ -40,16 +41,7 @@ export default function OverrideDialog({
   const totalShift = calculatedRating - currentRating;
   const algoChange = recRating - currentRating;
 
-  const nowFormatted = (() => {
-    const d = new Date();
-    return d.toLocaleDateString("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  })();
+  const nowFormatted = formatDisplayDate(new Date(), { includeTime: true });
 
   const handleSave = () => {
     if (!reason.trim()) {

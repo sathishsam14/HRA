@@ -9,35 +9,18 @@ import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, removeCachedEntry } from "@/lib/clientCache";
 import {
+  getSignedChangeClass,
+  formatSignedChange,
+  formatDisplayDate,
+  getOrdinal,
+} from "@/lib/displayFormat";
+import {
   Search,
   RotateCcw,
   FileSpreadsheet,
   Info,
   Loader2,
 } from "lucide-react";
-
-function formatDisplayDate(dateStr) {
-  if (!dateStr || dateStr === "—") return "—";
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  } catch {
-    return dateStr;
-  }
-}
-
-function getOrdinal(n) {
-  const num = Number(n);
-  if (isNaN(num)) return "";
-  const s = ["th", "st", "nd", "rd"];
-  const v = num % 100;
-  return s[(v - 20) % 10] || s[v] || s[0];
-}
 
 function MisContent() {
   const { user } = useAuth();
@@ -799,9 +782,6 @@ function MisContent() {
                 rows.map((h) => {
                   const isSelected = selectedRow?.id === h.id;
                   const isExpanded = expandedRowIds.has(h.id);
-                  const changeNum = parseFloat(String(h.finalChange).replace("+", ""));
-                  const isPositive = !isNaN(changeNum) && changeNum > 0;
-                  const isNegative = !isNaN(changeNum) && changeNum < 0;
 
                   return (
                     <tr
@@ -969,15 +949,7 @@ function MisContent() {
                       </td>
                       {/* 29. Rating Change */}
                       <td className={`px-3 py-2 whitespace-nowrap text-right tabular-nums font-bold ${isExpanded ? "align-top" : "align-middle"}`}>
-                        <span
-                          className={
-                            isPositive
-                              ? "text-[#166534]"
-                              : isNegative
-                              ? "text-[#991B1B]"
-                              : "text-[#64748B]"
-                          }
-                        >
+                        <span className={getSignedChangeClass(h.finalChange)}>
                           {h.finalChange}
                         </span>
                       </td>
@@ -1048,29 +1020,9 @@ function MisContent() {
                   {selectedRow.horseName} placed {selectedRow.placing}
                   {getOrdinal(selectedRow.placing)} at {selectedRow.venue} on {selectedRow.raceDateFormatted || selectedRow.raceDate}.
                   Recommended rating: {selectedRow.recommendedRating}, official ratified rating: {selectedRow.finalRating} (
-                  {(() => {
-                    const chgNum = parseFloat(String(selectedRow.finalChange).replace("+", ""));
-                    const isPos = !isNaN(chgNum) && chgNum > 0;
-                    const isNeg = !isNaN(chgNum) && chgNum < 0;
-                    const formatted = !isNaN(chgNum)
-                      ? isPos
-                        ? `+${chgNum}`
-                        : String(chgNum)
-                      : selectedRow.finalChange;
-                    return (
-                      <span
-                        className={`font-bold tabular-nums ${
-                          isPos
-                            ? "text-[#166534]"
-                            : isNeg
-                            ? "text-[#991B1B]"
-                            : "text-[#64748B]"
-                        }`}
-                      >
-                        {formatted}
-                      </span>
-                    );
-                  })()}
+                  <span className={`font-bold tabular-nums ${getSignedChangeClass(selectedRow.finalChange)}`}>
+                    {formatSignedChange(selectedRow.finalChange)}
+                  </span>
                   ).
                 </p>
               </div>

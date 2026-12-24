@@ -16,6 +16,7 @@ import {
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
+import { formatDisplayDate } from "@/lib/displayFormat";
 
 export async function GET(request) {
   let session = null;
@@ -86,11 +87,7 @@ export async function GET(request) {
           id: e.id,
           venue: r.venue || "—",
           raceDate: raceIsoDate,
-          raceDateFormatted: r.raceDate.toLocaleDateString("en-GB", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-          }),
+          raceDateFormatted: formatDisplayDate(r.raceDate),
           raceSeason: r.season || "—",
           raceType: r.raceType || "—",
           raceCategory: r.category || "—",

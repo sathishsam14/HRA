@@ -8,6 +8,7 @@ import { fetchDateReportAvailability } from "@/lib/rating/pythonData";
 import { syncPendingBackendToDb, setHeldDatesActive } from "@/lib/storageSync";
 import { rateMeeting } from "@/lib/rate.js";
 import { logServerError } from "@/lib/serverLogger";
+import { formatDisplayDate } from "@/lib/displayFormat";
 
 export async function GET(request) {
   let session = null;
@@ -135,11 +136,7 @@ export async function GET(request) {
         id: r.id,
         venue: r.venue,
         raceDate: r.raceDate.toISOString().slice(0, 10),
-        raceDateFormatted: r.raceDate.toLocaleDateString("en-GB", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        }),
+        raceDateFormatted: formatDisplayDate(r.raceDate),
         category: r.category,
         raceNo: r.raceNo,
         distance: r.distance,

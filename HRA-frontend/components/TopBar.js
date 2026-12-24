@@ -2,6 +2,7 @@
 
 import { useAuth } from "@/lib/AuthContext";
 import { formatRoleLabel } from "@/lib/permissions";
+import { formatDisplayDate } from "@/lib/displayFormat";
 import { Calendar, User, Menu, LogOut } from "lucide-react";
 
 export default function TopBar({ onOpenMenu }) {
@@ -11,12 +12,7 @@ export default function TopBar({ onOpenMenu }) {
   const { formattedDate, seasonLabel } = (() => {
     try {
       const d = new Date();
-      const dateText = d.toLocaleDateString("en-GB", {
-        weekday: "long",
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      });
+      const dateText = formatDisplayDate(d, { includeWeekday: true });
       const month = d.getMonth() + 1; // 1..12
       const year = d.getFullYear();
       const season = month >= 5 && month <= 10 ? "Summer Season" : "Winter Season";

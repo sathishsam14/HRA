@@ -10,6 +10,7 @@ import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingR
 import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
+import { formatDisplayDate } from "@/lib/displayFormat";
 import {
   Lock,
   Search,
@@ -64,19 +65,7 @@ function formatDateTime(isoStr) {
 }
 
 function formatDateOnly(isoStr) {
-  if (!isoStr) return "—";
-  try {
-    const d = new Date(isoStr);
-    if (isNaN(d.getTime())) return isoStr;
-    return new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    }).format(d);
-  } catch {
-    return isoStr;
-  }
+  return formatDisplayDate(isoStr, { fallback: "—", timeZone: "Asia/Kolkata" });
 }
 
 function formatDetailKey(key) {

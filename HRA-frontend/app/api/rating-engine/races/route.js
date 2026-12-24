@@ -21,17 +21,11 @@ import {
   getMissingReportLabels,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
+import { formatDisplayDate } from "@/lib/displayFormat";
 
 function formatIsoDisplayDate(isoDate) {
   if (!isoDate) return "";
-  const d = new Date(`${String(isoDate).slice(0, 10)}T00:00:00Z`);
-  if (isNaN(d.getTime())) return String(isoDate);
-  return d.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  return formatDisplayDate(`${String(isoDate).slice(0, 10)}T00:00:00Z`, { timeZone: "UTC" });
 }
 
 export async function GET(request) {
@@ -423,11 +417,7 @@ export async function GET(request) {
           id: race.id,
           venue: race.venue,
           raceDate: raceDateStr,
-          raceDateFormatted: race.raceDate.toLocaleDateString("en-GB", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-          }),
+          raceDateFormatted: formatDisplayDate(race.raceDate),
           season: race.season || "2026-27",
           category: race.category,
           raceNo: race.raceNo,

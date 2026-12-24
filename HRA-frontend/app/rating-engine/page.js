@@ -9,6 +9,15 @@ import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingR
 import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, invalidateAllScreenCaches } from "@/lib/clientCache";
+import {
+  REPORT_SOURCES,
+  REPORT_SHORT_LABELS,
+  getSignedChangeClass,
+  formatSignedChange,
+  formatDisplayDate,
+  getOrdinal,
+  formatMissingReportsText,
+} from "@/lib/displayFormat";
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, ROLES } from "@/lib/permissions";
 import {
@@ -19,31 +28,6 @@ import {
   Download,
   Sparkles,
 } from "lucide-react";
-
-function getOrdinal(n) {
-  if (!n) return "";
-  const s = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return s[(v - 20) % 10] || s[v] || s[0];
-}
-
-function formatDisplayDate(dateStr) {
-  if (!dateStr) return "";
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return String(dateStr);
-  return d.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-function formatMissingReportsText(missingLabels) {
-  const list = Array.isArray(missingLabels) ? missingLabels.filter(Boolean) : [];
-  if (list.length === 0) return "";
-  if (list.length === 1) return `${list[0]} report is missing`;
-  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} reports are missing`;
-}
 
 function formatReportDate(isoStr) {
   if (!isoStr) return null;
@@ -1346,8 +1330,6 @@ function RatingEngineContent() {
                   const effectiveChange = workingDecisions[h.id]?.finalChange ?? h.finalChange ?? 0;
                   const effectiveRating = workingDecisions[h.id]?.finalRating ?? h.finalRating ?? "—";
                   const changeNum = Number(effectiveChange);
-                  const isPositive = changeNum > 0;
-                  const isNegative = changeNum < 0;
 
                   return (
                     <tr
@@ -1405,16 +1387,8 @@ function RatingEngineContent() {
                       </td>
                       {/* Change */}
                       <td className="px-3 py-3 text-sm font-bold text-right whitespace-nowrap tabular-nums">
-                        <span
-                          className={
-                            isPositive
-                              ? "text-[#166534]"
-                              : isNegative
-                              ? "text-[#991B1B]"
-                              : "text-[#64748B]"
-                          }
-                        >
-                          {isPositive ? `+${changeNum}` : changeNum}
+                        <span className={getSignedChangeClass(changeNum)}>
+                          {formatSignedChange(changeNum)}
                         </span>
                       </td>
                       {/* Suggested Rating */}
@@ -1547,20 +1521,9 @@ function RatingEngineContent() {
                   <span className="text-[10px] text-slate-500 block font-semibold uppercase tracking-wider">
                     Recommended Change
                   </span>
-                  {(() => {
-                    const recChg = Number(activeHorse.recommendedChange ?? 0);
-                    const recColor =
-                      recChg > 0
-                        ? "text-[#166534]"
-                        : recChg < 0
-                        ? "text-[#991B1B]"
-                        : "text-[#64748B]";
-                    return (
-                      <span className={`text-base font-bold tabular-nums ${recColor}`}>
-                        {recChg > 0 ? `+${recChg}` : recChg} pts
-                      </span>
-                    );
-                  })()}
+                  <span className={`text-base font-bold tabular-nums ${getSignedChangeClass(activeHorse.recommendedChange ?? 0)}`}>
+                    {formatSignedChange(Number(activeHorse.recommendedChange ?? 0))} pts
+                  </span>
                 </div>
                 <div className="px-3.5 py-1.5 rounded-lg bg-[#EFF6FF] border border-blue-200 text-right">
                   <span className="text-[10px] text-[#2563EB] block font-semibold uppercase tracking-wider">
@@ -1755,29 +1718,14 @@ function RatingEngineContent() {
                       <span className="font-semibold text-slate-900">
                         {loadedReportSources.length > 0
                           ? loadedReportSources
-                              .map((s) =>
-                                s === "vet"
-                                  ? "Vet"
-                                  : s === "starter"
-                                  ? "Starter"
-                                  : s === "incident"
-                                  ? "Incidence"
-                                  : s === "stewards"
-                                  ? "Stipe"
-                                  : s
-                              )
+                              .map((s) => REPORT_SHORT_LABELS[s] || s)
                               .join(", ")
                           : "None"}
                       </span>
                     </div>
                     {activeHorseRace?.reportAvailability && (
                       <div className="space-y-1 text-[11px] bg-white/80 rounded border border-slate-200/80 p-2">
-                        {[
-                          { key: "starter", label: "Starter" },
-                          { key: "vet", label: "Veterinary" },
-                          { key: "incident", label: "Incidence" },
-                          { key: "stewards", label: "Stipe" },
-                        ].map(({ key, label }) => {
+                        {REPORT_SOURCES.map(({ key, label }) => {
                           const st = activeHorseRace.reportAvailability?.[key];
                           const isMissing = !st || st.source === "missing";
                           return (
