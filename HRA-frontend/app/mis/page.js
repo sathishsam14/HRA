@@ -11,7 +11,6 @@ import {
   Search,
   RotateCcw,
   FileSpreadsheet,
-  FileText,
   ChevronLeft,
   ChevronRight,
   Info,
@@ -611,7 +610,7 @@ function MisContent() {
         </div>
       </div>
 
-      {/* 3. Full-width Table: 27 Statutory Columns with Grouped Header Band */}
+      {/* 3. Full-width Table: 30 Statutory Columns with Grouped Header Band */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
         {/* Card Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">

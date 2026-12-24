@@ -13,7 +13,6 @@ import base64
 import hashlib
 import shutil
 import struct
-import tempfile
 import threading
 import contextlib
 from datetime import datetime
@@ -25,7 +24,7 @@ from openpyxl.styles import Alignment, Font
 import docx
 import olefile
 from pypdf import PdfReader
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -33,7 +32,6 @@ from pydantic import BaseModel
 from btc_rating_model import (
     first_number,
     load_bsm,
-    load_bwm,
     mine_reports,
     build_features,
     RatingModel,
@@ -42,9 +40,7 @@ from btc_rating_model import (
 )
 from columns import (
     STANDARD_BSM_COLUMNS,
-    STANDARD_BWM_COLUMNS,
     read_bsm_standard_df,
-    read_bwm_standard_df,
 )
 from ingestion import (
     MASTER_REPORT_CANONICAL,
@@ -119,15 +115,6 @@ CONFIRMED_RACES_PATH = os.path.join(MASTER_DIR, "confirmed_races.json")
 MODEL_FILE_PATH = os.path.join(BASE_DIR, "btc_rating_model.py")
 
 REPORT_SOURCES = ["stewards", "vet", "starter", "incident"]
-REPORT_TYPE_MAP = {
-    "STIPE": "stewards",
-    "STEWARDS": "stewards",
-    "VETERINARY": "vet",
-    "VET": "vet",
-    "STARTER": "starter",
-    "INCIDENT": "incident",
-    "INCIDENCE": "incident",
-}
 
 # In-memory caches for instant (~30ms) responses
 _cached_bsm = None
@@ -244,35 +231,6 @@ def validate_bsm_file(path: str):
     parsed_dates = pd.to_datetime(b[STANDARD_BSM_COLUMNS[1]], format="%d/%m/%Y", errors="coerce")
     if parsed_dates.isna().all():
         raise ValueError("Corrupted file: no valid dd/mm/yyyy race dates found in 'racedate' column.")
-
-
-def validate_bwm_file(path: str):
-    """Validates BWM.xlsx structure (standard 21 columns or legacy fallback) BEFORE load_bwm()."""
-    required = [
-        "racedate", "raceseason", "racecat", "raceno", "distance",
-        "currat", "HorseName", "horswgt", "shoe", "startstall",
-        "jockey", "placing", "Timing", "Verdict", "trainer",
-        "pent", "Railing Position",
-    ]
-    try:
-        w = read_bwm_standard_df(path)
-    except Exception as e:
-        raise ValueError(f"Corrupted Excel file: unable to read workbook from {path} ({e})")
-
-    if w.empty:
-        raise ValueError(f"Corrupted or empty file: no rows found in {path}")
-
-    if w.shape[1] == len(STANDARD_BWM_COLUMNS):
-        if w["HorseName"].isna().all():
-            raise ValueError("Corrupted file: missing or empty 'HorseName' column.")
-        return
-
-    missing = [c for c in required if c not in w.columns]
-    if missing:
-        raise ValueError(f"Corrupted file: missing required BWM columns: {', '.join(missing)}")
-
-    if w["HorseName"].isna().all():
-        raise ValueError("Corrupted file: missing or empty 'HorseName' column.")
 
 
 def _extract_doc_text_pure_python(src_path: str) -> List[str]:
@@ -446,7 +404,7 @@ def load_all_report_events(horse_names: set) -> pd.DataFrame:
                 if ev_part is not None and not ev_part.empty:
                     frames.append(ev_part)
             except Exception as e:
-                print(f"⚠️ [BACKEND] Failed to mine report {fpath}: {e}")
+                log_warn("REPORTS", f"Failed to mine report {fpath}: {e}")
 
     if frames:
         ev = pd.concat(frames, ignore_index=True)
@@ -503,7 +461,7 @@ def load_confirmed_races_as_df() -> pd.DataFrame:
                 })
         return pd.DataFrame(rows)
     except Exception as e:
-        print(f"⚠️ [BACKEND] Error loading confirmed races: {e}")
+        log_warn("MODEL", f"Error loading confirmed races: {e}")
         return pd.DataFrame()
 
 
@@ -615,7 +573,7 @@ def get_base_data_and_model(force_reload: bool = False):
             confirmed_df = load_confirmed_races_as_df() if use_confirmed else pd.DataFrame()
 
             if not confirmed_df.empty:
-                print(f"📈 [BACKEND] Augmenting training set with {len(confirmed_df)} confirmed handicapper runs...")
+                log_info("MODEL", f"Augmenting training set with {len(confirmed_df)} confirmed handicapper runs...")
                 _cached_bsm = pd.concat([raw_bsm, confirmed_df], ignore_index=True)
                 _cached_bsm["horse"] = _cached_bsm["horse"].astype(str).str.strip()
             else:
@@ -625,10 +583,6 @@ def get_base_data_and_model(force_reload: bool = False):
             names = set(_cached_bsm["horse"].dropna().astype(str).str.strip())
             _cached_ev = load_all_report_events(names)
 
-            print(
-                f"⚡ [BACKEND] Training hybrid RatingModel on {len(_cached_bsm)} runs "
-                f"with {len(_cached_ev)} report events (USE_CONFIRMED_RACES={use_confirmed}, v={target_version})..."
-            )
             feat = build_features(_cached_bsm, _cached_ev)
             _cached_model = RatingModel(use_text=True).fit(feat[~feat["is_target"]])
 
@@ -666,7 +620,7 @@ def startup_event():
     backend = (os.getenv("STORAGE_BACKEND") or "local").strip().lower()
     interval = os.getenv("STORAGE_POLL_INTERVAL_SECONDS", "300")
     log_info("STARTUP", f"HRA Python backend starting (storage_backend={backend}, poll_interval_s={interval})")
-    # Ephemeral disk recovery: restore master/ and rebuild staged copies from incoming/* before loading model
+    # Restore local masters and staged copies from incoming/* before loading the model.
     try:
         _run_storage_fetch(trigger_rebuild=False)
     except Exception as exc:
@@ -685,114 +639,6 @@ def startup_event():
 def shutdown_event():
     _poll_stop_event.set()
     log_info("SHUTDOWN", "HRA Python backend shutting down")
-
-
-@app.post("/api/upload-master")
-async def upload_master(file: UploadFile = File(...)):
-    """
-    Validates the uploaded file for corruption before applying.
-    Saves the uploaded file as the current master in MASTER_DIR.
-    Archives previous master to ARCHIVE_DIR with timestamp.
-    Reloads and retrains the Python hybrid model.
-    """
-    os.makedirs(MASTER_DIR, exist_ok=True)
-    os.makedirs(ARCHIVE_DIR, exist_ok=True)
-
-    contents = await file.read()
-    if not contents or len(contents) == 0:
-        raise HTTPException(status_code=400, detail="Corrupted or empty file: uploaded file contains 0 bytes.")
-
-    temp_path = os.path.join(MASTER_DIR, f"temp_upload_{datetime.now().timestamp()}.xlsx")
-    try:
-        with open(temp_path, "wb") as f:
-            f.write(contents)
-
-        validate_bsm_file(temp_path)
-        test_df = load_bsm(temp_path)
-        if test_df is None or test_df.empty:
-            raise ValueError("File contains no valid historical race rows.")
-    except Exception as e:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        raise HTTPException(
-            status_code=400,
-            detail=f"Corruption detected in Master file: {str(e)}. Existing master dataset was preserved."
-        )
-
-    archived_filename = None
-    if os.path.exists(DEFAULT_BSM_PATH):
-        ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        archived_filename = f"BSM_{ts}.xlsx"
-        archived_path = os.path.join(ARCHIVE_DIR, archived_filename)
-        shutil.move(DEFAULT_BSM_PATH, archived_path)
-        print(f"📦 [BACKEND] Archived previous master to: {archived_path}")
-
-    shutil.move(temp_path, DEFAULT_BSM_PATH)
-    print(f"💾 [BACKEND] Promoted new validated master BSM to: {DEFAULT_BSM_PATH} ({len(contents)} bytes)")
-
-    global _history_bsm_cache
-    with _history_cache_lock:
-        _history_bsm_cache = None
-
-    _bump_data_version()
-    bsm, _ = get_base_data_and_model()
-
-    return {
-        "success": True,
-        "message": "Master history verified, updated and rating model retrained successfully.",
-        "master_entries": len(bsm) if bsm is not None else 0,
-        "archived_as": archived_filename,
-        "training_info": _training_info,
-    }
-
-
-@app.post("/api/upload-report")
-async def upload_report(
-    report_type: str = Form(...),
-    file: UploadFile = File(...),
-):
-    """
-    Stores an uploaded report cumulatively under data/reports/<type>/ as .docx
-    (converting PDF, Excel, CSV, text, or .doc first), mines all stored reports,
-    and retrains the model.
-    """
-    src = REPORT_TYPE_MAP.get(report_type.strip().upper(), report_type.strip().lower())
-    if src not in REPORT_SOURCES:
-        raise HTTPException(status_code=400, detail=f"Unsupported report_type: {report_type}")
-
-    contents = await file.read()
-    if not contents:
-        raise HTTPException(status_code=400, detail="Uploaded report file is empty.")
-
-    temp_dir = tempfile.mkdtemp()
-    try:
-        orig_name = os.path.basename(file.filename or "report.docx")
-        raw_path = os.path.join(temp_dir, orig_name)
-        with open(raw_path, "wb") as f:
-            f.write(contents)
-
-        stem = os.path.splitext(orig_name)[0]
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        target_dir = os.path.join(REPORTS_DIR, src)
-        os.makedirs(target_dir, exist_ok=True)
-        dst_docx_path = os.path.join(target_dir, f"{ts}_{stem}.docx")
-
-        convert_report_to_docx(raw_path, dst_docx_path)
-
-        _bump_data_version()
-
-        return {
-            "success": True,
-            "report_type": src,
-            "stored_file": os.path.basename(dst_docx_path),
-            "report_events_loaded": _training_info.get("report_events_loaded", 0),
-            "retrain_pending": True,
-            "training_info": _training_info,
-        }
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to process report: {e}")
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def _bsm_rows_sha256(ws, max_row: int, max_col: int = 22) -> str:
@@ -868,7 +714,7 @@ def _clean_verdict_cell(val: Any) -> Optional[Any]:
 
 
 def _clean_pent_num_cell(val: Any) -> Optional[Any]:
-    """Condition 2: penetrometer as number matching numeric columns."""
+    """Parses penetrometer reading as a number matching numeric columns."""
     if val is None or (isinstance(val, float) and np.isnan(val)):
         return None
     if isinstance(val, (int, float)):
@@ -936,7 +782,7 @@ def append_confirmed_race_to_bsm(payload: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             raise ValueError(f"Invalid confirmed_change {entry.get('confirmed_change')!r} for '{horse_name}'.")
 
-        # Condition 2: write BLANK cell (None) when final change is 0
+        # Write blank cell (None) when final change is 0 so BSM preserves empty cells.
         chgrat_cell = None if chg_int == 0 else chg_int
 
         cardno_val = _clean_int_cell(entry.get("cardno"))
@@ -1748,9 +1594,8 @@ def _rate_bwm_with_before_day_safeguard(
     ev: pd.DataFrame,
 ) -> pd.DataFrame:
     """
-    SAFEGUARD (Condition 1): For each distinct target race day, trains RatingModel ONLY on
-    master rows dated strictly BEFORE that race day (d < target_day), without modifying
-    btc_rating_model.py, so remaining races of a day never learn from that day's already confirmed races.
+    For each distinct target race day, trains RatingModel only on master rows
+    dated strictly before that race day so earlier races of a day never affect later ones.
     """
     valid_days = sorted(bwm_df["d"].dropna().dt.normalize().unique())
     if not valid_days:
@@ -1871,140 +1716,6 @@ def predict_meeting(payload: MeetingPayload):
     except Exception as exc:
         log_error("RATING", f"endpoint=/api/predict-meeting failed: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
-
-
-@app.post("/api/rate")
-async def rate_meeting(
-    race_file: UploadFile = File(...),
-    history_file: Optional[UploadFile] = File(None),
-    stipe_file: Optional[UploadFile] = File(None),
-    vet_file: Optional[UploadFile] = File(None),
-    starter_file: Optional[UploadFile] = File(None),
-    incidence_file: Optional[UploadFile] = File(None),
-):
-    """
-    Rates an uploaded Current Race meeting (e.g. BWM.xlsx) using the exact
-    BTC hybrid model, incorporating any uploaded Stipe, Vet, Starter, and
-    Incidence reports.
-    """
-    t0 = time.monotonic()
-    temp_dir = tempfile.mkdtemp()
-    try:
-        bwm_path = os.path.join(temp_dir, race_file.filename)
-        with open(bwm_path, "wb") as f:
-            f.write(await race_file.read())
-
-        report_paths = {"stewards": None, "vet": None, "starter": None, "incident": None}
-
-        if stipe_file and stipe_file.filename:
-            raw_p = os.path.join(temp_dir, stipe_file.filename)
-            with open(raw_p, "wb") as f:
-                f.write(await stipe_file.read())
-            docx_p = os.path.join(temp_dir, "stewards.docx")
-            convert_report_to_docx(raw_p, docx_p)
-            report_paths["stewards"] = docx_p
-
-        if vet_file and vet_file.filename:
-            raw_p = os.path.join(temp_dir, vet_file.filename)
-            with open(raw_p, "wb") as f:
-                f.write(await vet_file.read())
-            docx_p = os.path.join(temp_dir, "vet.docx")
-            convert_report_to_docx(raw_p, docx_p)
-            report_paths["vet"] = docx_p
-
-        if starter_file and starter_file.filename:
-            raw_p = os.path.join(temp_dir, starter_file.filename)
-            with open(raw_p, "wb") as f:
-                f.write(await starter_file.read())
-            docx_p = os.path.join(temp_dir, "starter.docx")
-            convert_report_to_docx(raw_p, docx_p)
-            report_paths["starter"] = docx_p
-
-        if incidence_file and incidence_file.filename:
-            raw_p = os.path.join(temp_dir, incidence_file.filename)
-            with open(raw_p, "wb") as f:
-                f.write(await incidence_file.read())
-            docx_p = os.path.join(temp_dir, "incidence.docx")
-            convert_report_to_docx(raw_p, docx_p)
-            report_paths["incident"] = docx_p
-
-        validate_bwm_file(bwm_path)
-        bwm = load_bwm(bwm_path)
-
-        if history_file is not None and history_file.filename:
-            bsm_path = os.path.join(temp_dir, history_file.filename)
-            with open(bsm_path, "wb") as f:
-                f.write(await history_file.read())
-            validate_bsm_file(bsm_path)
-            bsm = load_bsm(bsm_path)
-            names = set(bsm["horse"].dropna().str.strip()) | set(bwm["horse"].str.strip())
-            ev = mine_reports(report_paths, names)
-        elif os.path.exists(_default_bsm_path()):
-            bsm, _ = get_base_data_and_model()
-            names = set(bsm["horse"].dropna().str.strip()) | set(bwm["horse"].str.strip())
-            if any(report_paths.values()):
-                ev = mine_reports(report_paths, names)
-            else:
-                ev = load_all_report_events(names)
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail="Master history file (BSM.xlsx) not provided and default not found.",
-            )
-
-        tgt = _rate_bwm_with_before_day_safeguard(bsm, bwm, ev)
-
-        ev_by_h = {h: g for h, g in ev.groupby("horse")} if len(ev) else {}
-
-        results = []
-        for _, r in tgt.iterrows():
-            eh = ev_by_h.get(r["horse"])
-            if eh is not None:
-                eh = eh[(eh["date"] < r["d"]) & (eh["date"] >= r["d"] - pd.Timedelta(days=365))]
-
-            j = justify(r, eh, r["text_eff"], r["rule_base"])
-            rec_chg = 0 if not r["runner"] else int(r["rec"])
-            cur_rat = None if pd.isna(r["rating"]) else int(r["rating"])
-            new_rat = cur_rat if not r["runner"] else (None if cur_rat is None else int(max(0, cur_rat + rec_chg)))
-
-            results.append({
-                "horse": r["horse"],
-                "race_date": str(r["d"].date()) if pd.notna(r["d"]) else None,
-                "raceno": int(r["raceno"]) if pd.notna(r["raceno"]) else None,
-                "placing": int(r["place"]) if pd.notna(r["place"]) else None,
-                "current_rating": cur_rat,
-                "recommended_change": rec_chg,
-                "proposed_new_rating": new_rat,
-                "justification": j,
-                "is_runner": bool(r["runner"]),
-            })
-
-        evidence = []
-        bw_h = set(bwm["horse"].str.strip())
-        if not ev.empty:
-            for _, e in ev[ev["horse"].isin(bw_h)].sort_values(["horse", "date"]).iterrows():
-                evidence.append({
-                    "horse": e["horse"],
-                    "date": str(e["date"].date()),
-                    "source": e["source"],
-                    "flag": e["flag"],
-                    "remark": e["text"],
-                })
-
-        elapsed_ms = int((time.monotonic() - t0) * 1000)
-        log_info("RATING", f"endpoint=/api/rate horses={len(results)} report_events={len(evidence)} elapsed_ms={elapsed_ms}")
-        return {
-            "success": True,
-            "total_horses": len(results),
-            "results": results,
-            "report_evidence": evidence,
-        }
-
-    except Exception as exc:
-        log_error("RATING", f"endpoint=/api/rate failed: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

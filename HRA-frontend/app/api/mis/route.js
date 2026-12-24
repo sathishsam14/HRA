@@ -1,5 +1,5 @@
 // app/api/mis/route.js
-// Server-paginated API for the 27 statutory MIS columns with Venue, Date, Season, Type, Category filters.
+// Server-paginated API for the 30 statutory MIS columns with Venue, Date, Season, Type, Category filters.
 // Combines confirmed current-season races (REVIEWED) with all master Excel (BSM.xlsx) records.
 
 export const dynamic = "force-dynamic";
@@ -221,7 +221,7 @@ export async function GET(request) {
     if (payload?.backendSyncing && (!payload.rows || payload.rows.length === 0)) {
       return NextResponse.json(
         {
-          error: "Master records are syncing from Google Drive / Python backend. Retrying...",
+          error: "Master records are loading. Retrying...",
           backendSyncing: true,
         },
         { status: 503 }

@@ -91,7 +91,7 @@ export async function GET(request) {
 
     const sheet = workbook.addWorksheet("MIS Report");
 
-    // 29 Statutory Columns matching official standard
+    // 30 Statutory Columns matching official standard
     sheet.columns = [
       { header: "Venue", key: "venue", width: 10 },
       { header: "Race Date", key: "raceDate", width: 14 },

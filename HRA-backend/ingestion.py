@@ -477,7 +477,7 @@ def ack_pending_db_sync(
 ) -> int:
     """
     Acknowledges pending DB sync items.
-    CRITICAL (Ephemeral Disk rule): For Current Race files (fileType == 'RACE'),
+    For Current Race files (fileType == 'RACE'),
     moves the incoming file from incoming/current_race to processed/ ONLY AFTER
     PostgreSQL confirms rows were saved (status == 'PROCESSED').
     """
@@ -707,7 +707,7 @@ def run_folder_ingestion(
       3. Deduplicates by SHA-256 hash ONLY when local staged/master artifacts exist;
          otherwise rebuilds staged copies automatically from incoming/* after restart
       4. First fetch for master/reports moves/saves a copy into master/
-      5. Subsequent day reports stay in incoming/reports/* and stage locally until Stage 3 merge
+      5. Subsequent day reports stay in incoming/reports/* and stage locally until pre-rating merge
       6. Valid Current Race stays in incoming/current_race/ until ack_pending_db_sync confirms DB save
     """
     with _ingest_lock:
@@ -1008,8 +1008,7 @@ def run_folder_ingestion(
                                 })
                                 continue
 
-                            # EPHEMERAL DISK RULE: Stage day report locally, KEEP file in incoming/reports/*
-                            # until merged into master/ during Stage 3!
+                            # Stage day report locally and keep file in incoming/reports/* until pre-rating merge.
                             stage_paths: List[str] = []
                             for stage_key in new_dates:
                                 stage_day_dir = os.path.join(staged_rep_dir, stage_key)

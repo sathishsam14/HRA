@@ -11,17 +11,9 @@ import { buildUserCacheKey, getCachedEntry, setCachedEntry, invalidateAllScreenC
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, ROLES } from "@/lib/permissions";
 import {
-  FileText,
-  FileSpreadsheet,
-  History,
   AlertTriangle,
   Lock,
   CheckCircle2,
-  Calendar,
-  ChevronDown,
-  Layers,
-  Send,
-  SlidersHorizontal,
   Loader2,
   Download,
   Sparkles,
@@ -446,7 +438,7 @@ function RatingEngineContent() {
     });
   }, [selectedRaceId, raceNoFilter, races, currentRace, workingDecisions]);
 
-  // Real count of horses, races, dates on screen (Requirement 4)
+  // Real count of horses, races, dates on screen
   const totalMatchingHorses = currentHorses.length;
   const totalMatchingRaces = useMemo(() => {
     return new Set(currentHorses.map((h) => `${h.raceDate}_${h.raceNo}`)).size;
@@ -508,7 +500,7 @@ function RatingEngineContent() {
     }
   };
 
-  // Target race to confirm for sticky bottom bar (Requirement 5)
+  // Target race to confirm for sticky bottom bar
   const [targetConfirmRaceId, setTargetConfirmRaceId] = useState(null);
 
   const openConfirmRaces = useMemo(() => {
