@@ -11,7 +11,6 @@ import { buildUserCacheKey, getCachedEntry, setCachedEntry, removeCachedEntry } 
 import {
   getSignedChangeClass,
   formatSignedChange,
-  formatDisplayDate,
   getOrdinal,
 } from "@/lib/displayFormat";
 import {
@@ -26,7 +25,9 @@ function MisContent() {
   const { user } = useAuth();
   // Filter form state (draft inputs)
   const [filterVenue, setFilterVenue] = useState("");
-  const [filterDate, setFilterDate] = useState([]);
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
+  const [dateError, setDateError] = useState("");
   const [filterSeason, setFilterSeason] = useState("");
   const [filterType, setFilterType] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
@@ -35,7 +36,8 @@ function MisContent() {
   // Applied filter state for query
   const [appliedFilters, setAppliedFilters] = useState({
     venue: "",
-    raceDate: [],
+    dateFrom: "",
+    dateTo: "",
     season: "",
     raceType: "",
     category: "",
@@ -170,9 +172,8 @@ function MisContent() {
     });
 
     if (appliedFilters.venue) params.set("venue", appliedFilters.venue);
-    if (Array.isArray(appliedFilters.raceDate) && appliedFilters.raceDate.length > 0) {
-      params.set("raceDate", appliedFilters.raceDate.join(","));
-    }
+    if (appliedFilters.dateFrom) params.set("dateFrom", appliedFilters.dateFrom);
+    if (appliedFilters.dateTo) params.set("dateTo", appliedFilters.dateTo);
     if (appliedFilters.season) params.set("season", appliedFilters.season);
     if (appliedFilters.raceType) params.set("raceType", appliedFilters.raceType);
     if (appliedFilters.category) params.set("category", appliedFilters.category);
@@ -290,9 +291,15 @@ function MisContent() {
   // Handle Search submit
   const handleSearch = (e) => {
     e?.preventDefault();
+    if (filterDateFrom && filterDateTo && filterDateFrom > filterDateTo) {
+      setDateError("From date cannot be later than To date.");
+      return;
+    }
+    setDateError("");
     setAppliedFilters({
       venue: filterVenue,
-      raceDate: filterDate,
+      dateFrom: filterDateFrom,
+      dateTo: filterDateTo,
       season: filterSeason,
       raceType: filterType,
       category: filterCategory,
@@ -305,14 +312,17 @@ function MisContent() {
   const handleReset = (e) => {
     e?.preventDefault();
     setFilterVenue("");
-    setFilterDate([]);
+    setFilterDateFrom("");
+    setFilterDateTo("");
+    setDateError("");
     setFilterSeason("");
     setFilterType("");
     setFilterCategory("");
     setFilterHorseName("");
     setAppliedFilters({
       venue: "",
-      raceDate: [],
+      dateFrom: "",
+      dateTo: "",
       season: "",
       raceType: "",
       category: "",
@@ -327,9 +337,8 @@ function MisContent() {
       setExporting(true);
       const params = new URLSearchParams();
       if (appliedFilters.venue) params.set("venue", appliedFilters.venue);
-      if (Array.isArray(appliedFilters.raceDate) && appliedFilters.raceDate.length > 0) {
-        params.set("raceDate", appliedFilters.raceDate.join(","));
-      }
+      if (appliedFilters.dateFrom) params.set("dateFrom", appliedFilters.dateFrom);
+      if (appliedFilters.dateTo) params.set("dateTo", appliedFilters.dateTo);
       if (appliedFilters.season) params.set("season", appliedFilters.season);
       if (appliedFilters.raceType) params.set("raceType", appliedFilters.raceType);
       if (appliedFilters.category) params.set("category", appliedFilters.category);
@@ -403,7 +412,7 @@ function MisContent() {
       <div className="space-y-6">
       <div className="xl:sticky xl:-top-5 z-20 xl:before:content-[''] xl:before:absolute xl:before:-top-[13px] xl:before:-inset-x-[1px] xl:before:h-[13px] xl:before:bg-[#F8FAFC] xl:before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6 print:hidden">
         <form onSubmit={handleSearch}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 items-end">
             {/* Filter 1: Venue */}
             <div>
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
@@ -422,21 +431,37 @@ function MisContent() {
               />
             </div>
 
-            {/* Filter 2: Race date */}
+            {/* Filter 2a: From Date */}
             <div>
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
-                Race Date
+                From Date
               </label>
-              <FilterSelect
-                multiple
-                calendar
-                value={filterDate}
-                onChange={setFilterDate}
-                placeholder="All Dates"
-                ariaLabel="Race Date"
-                wrapperClassName="w-full"
-                buttonClassName="w-full h-11 xl:h-10 px-3"
-                options={filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) }))}
+              <input
+                type="date"
+                aria-label="From Date"
+                value={filterDateFrom}
+                onChange={(e) => {
+                  setFilterDateFrom(e.target.value);
+                  if (dateError) setDateError("");
+                }}
+                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            {/* Filter 2b: To Date */}
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
+                To Date
+              </label>
+              <input
+                type="date"
+                aria-label="To Date"
+                value={filterDateTo}
+                onChange={(e) => {
+                  setFilterDateTo(e.target.value);
+                  if (dateError) setDateError("");
+                }}
+                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
               />
             </div>
 
@@ -527,6 +552,11 @@ function MisContent() {
               </button>
             </div>
           </div>
+          {dateError && (
+            <p className="mt-2 text-xs font-medium text-red-600" role="alert">
+              {dateError}
+            </p>
+          )}
         </form>
       </div>
 

@@ -9,7 +9,6 @@ import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
-  parseCommaSeparatedDates,
 } from "@/lib/rating/pythonData";
 import {
   formatDdMmYyyy,
@@ -17,6 +16,8 @@ import {
   excelDownloadResponse,
 } from "@/lib/excelExport";
 import { logServerError } from "@/lib/serverLogger";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request) {
   let session = null;
@@ -26,28 +27,42 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const venue = searchParams.get("venue");
-    const raceDate = searchParams.get("raceDate");
+    const rawDateFrom = (searchParams.get("dateFrom") || "").trim();
+    const rawDateTo = (searchParams.get("dateTo") || "").trim();
+    const dateFrom = ISO_DATE_RE.test(rawDateFrom) ? rawDateFrom : "";
+    const dateTo = ISO_DATE_RE.test(rawDateTo) ? rawDateTo : "";
     const season = searchParams.get("season");
     const raceType = searchParams.get("raceType");
     const category = searchParams.get("category");
     const horseName = searchParams.get("horseName");
 
-    const selectedDates = parseCommaSeparatedDates(raceDate);
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return NextResponse.json(
+        { error: "From Date cannot be later than To Date." },
+        { status: 400 }
+      );
+    }
 
     // Only confirmed REVIEWED races
     const raceWhere = {
       status: "REVIEWED",
     };
     if (venue && venue !== "ALL") raceWhere.venue = venue;
-    if (selectedDates.length > 0) {
-      const parsedDates = selectedDates
-        .map((s) => new Date(s))
-        .filter((d) => !isNaN(d.getTime()));
-      if (parsedDates.length === 1) {
-        raceWhere.raceDate = parsedDates[0];
-      } else if (parsedDates.length > 1) {
-        raceWhere.raceDate = { in: parsedDates };
-      }
+    if (dateFrom && dateTo) {
+      raceWhere.raceDate = {
+        gte: new Date(`${dateFrom}T00:00:00.000Z`),
+        lte: new Date(`${dateTo}T23:59:59.999Z`),
+      };
+    } else if (dateFrom) {
+      raceWhere.raceDate = {
+        gte: new Date(`${dateFrom}T00:00:00.000Z`),
+        lte: new Date(`${dateFrom}T23:59:59.999Z`),
+      };
+    } else if (dateTo) {
+      raceWhere.raceDate = {
+        gte: new Date(`${dateTo}T00:00:00.000Z`),
+        lte: new Date(`${dateTo}T23:59:59.999Z`),
+      };
     }
     if (season && season !== "ALL") raceWhere.season = season;
     if (raceType && raceType !== "ALL") {
@@ -230,10 +245,17 @@ export async function GET(request) {
         if (mData.success && Array.isArray(mData.rows)) {
           const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
           for (const mr of mData.rows) {
-            const key = `${String(mr.raceDate || "").slice(0, 10)}|${String(mr.raceNo ?? "")}|${String(mr.horseName || "").trim().toUpperCase()}`;
+            const mrIsoDate = String(mr.raceDate || "").slice(0, 10);
+            const key = `${mrIsoDate}|${String(mr.raceNo ?? "")}|${String(mr.horseName || "").trim().toUpperCase()}`;
             if (dbExportKeys.has(key)) continue;
             if (venue && venue !== "ALL" && mr.venue !== venue) continue;
-            if (selectedDates.length > 0 && !selectedDates.includes(mr.raceDate)) continue;
+            if (dateFrom && dateTo) {
+              if (!mrIsoDate || mrIsoDate === "—" || mrIsoDate < dateFrom || mrIsoDate > dateTo) continue;
+            } else if (dateFrom) {
+              if (mrIsoDate !== dateFrom) continue;
+            } else if (dateTo) {
+              if (mrIsoDate !== dateTo) continue;
+            }
             if (season && season !== "ALL" && mr.raceSeason !== season) continue;
             if (raceType && raceType !== "ALL" && String(mr.raceType).toUpperCase() !== raceType.toUpperCase()) continue;
             if (category && category !== "ALL" && mr.raceCategory !== category) continue;

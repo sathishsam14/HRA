@@ -19,10 +19,11 @@ import {
   formatReportRemarksForEntry,
   fetchHorseHistorySummary,
   getMissingReportLabels,
-  parseCommaSeparatedDates,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
 import { formatDisplayDate } from "@/lib/displayFormat";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function formatIsoDisplayDate(isoDate) {
   if (!isoDate) return "";
@@ -160,13 +161,14 @@ export async function GET(request) {
       ).filter(Boolean).sort();
       const raceTypes = Array.from(new Set(allRaces.map((r) => (r.raceType === "TERMS" ? "Terms" : "Handicap")))).filter(Boolean);
 
-      const selectedDates = parseCommaSeparatedDates(dateFilter);
+      const rawDate = (dateFilter || "").trim();
+      const selectedDate =
+        rawDate && rawDate !== "ALL" && ISO_DATE_RE.test(rawDate) ? rawDate : "";
 
-      // The race list depends on the chosen date(s)
-      const racesForDate =
-        selectedDates.length > 0
-          ? allRaces.filter((r) => selectedDates.includes(r.raceDate.toISOString().slice(0, 10)))
-          : allRaces;
+      // The race list depends on the chosen date
+      const racesForDate = selectedDate
+        ? allRaces.filter((r) => r.raceDate.toISOString().slice(0, 10) === selectedDate)
+        : allRaces;
       const raceNos = Array.from(new Set(racesForDate.map((r) => r.raceNo))).sort((a, b) => a - b);
 
       const categories = Array.from(new Set(allRaces.map((r) => r.category))).filter(Boolean);
@@ -190,15 +192,11 @@ export async function GET(request) {
 
       const where = {};
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
-      if (selectedDates.length > 0) {
-        const parsedDates = selectedDates
-          .map((s) => new Date(s))
-          .filter((d) => !isNaN(d.getTime()));
-        if (parsedDates.length === 1) {
-          where.raceDate = parsedDates[0];
-        } else if (parsedDates.length > 1) {
-          where.raceDate = { in: parsedDates };
-        }
+      if (selectedDate) {
+        where.raceDate = {
+          gte: new Date(`${selectedDate}T00:00:00.000Z`),
+          lte: new Date(`${selectedDate}T23:59:59.999Z`),
+        };
       } else if (statusFilter === "ALL" && allRaces.length > 0) {
         where.raceDate = allRaces[allRaces.length - 1].raceDate;
       }

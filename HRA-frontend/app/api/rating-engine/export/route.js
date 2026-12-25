@@ -8,7 +8,6 @@ import {
   fetchDateReportAvailability,
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
-  parseCommaSeparatedDates,
 } from "@/lib/rating/pythonData";
 import {
   formatDdMmYyyy,
@@ -16,6 +15,8 @@ import {
   excelDownloadResponse,
 } from "@/lib/excelExport";
 import { logServerError } from "@/lib/serverLogger";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request) {
   let session = null;
@@ -50,16 +51,14 @@ export async function GET(request) {
       }
     } else {
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
-      const selectedDates = parseCommaSeparatedDates(dateFilter);
-      if (selectedDates.length > 0) {
-        const parsedDates = selectedDates
-          .map((s) => new Date(s))
-          .filter((d) => !isNaN(d.getTime()));
-        if (parsedDates.length === 1) {
-          where.raceDate = parsedDates[0];
-        } else if (parsedDates.length > 1) {
-          where.raceDate = { in: parsedDates };
-        }
+      const rawDate = (dateFilter || "").trim();
+      const selectedDate =
+        rawDate && rawDate !== "ALL" && ISO_DATE_RE.test(rawDate) ? rawDate : "";
+      if (selectedDate) {
+        where.raceDate = {
+          gte: new Date(`${selectedDate}T00:00:00.000Z`),
+          lte: new Date(`${selectedDate}T23:59:59.999Z`),
+        };
       }
       if (raceTypeFilter && raceTypeFilter !== "ALL") {
         const upperType = raceTypeFilter.toUpperCase();

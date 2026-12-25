@@ -82,7 +82,7 @@ function RatingEngineContent() {
 
   // Filter state
   const [venueFilter, setVenueFilter] = useState("ALL");
-  const [dateFilter, setDateFilter] = useState([]);
+  const [dateFilter, setDateFilter] = useState("");
   const [raceTypeFilter, setRaceTypeFilter] = useState("ALL");
   const [raceNoFilter, setRaceNoFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
@@ -188,8 +188,7 @@ function RatingEngineContent() {
 
     const params = new URLSearchParams();
     if (venueFilter !== "ALL") params.set("venue", venueFilter);
-    const selectedDates = Array.isArray(dateFilter) ? dateFilter.filter(Boolean) : [];
-    if (selectedDates.length > 0) params.set("raceDate", selectedDates.join(","));
+    if (dateFilter) params.set("raceDate", dateFilter);
     if (raceTypeFilter !== "ALL") params.set("raceType", raceTypeFilter);
     if (raceNoFilter !== "ALL") params.set("raceNo", raceNoFilter);
     if (categoryFilter !== "ALL") params.set("category", categoryFilter);
@@ -478,8 +477,7 @@ function RatingEngineContent() {
       }
     }
     if (venueFilter && venueFilter !== "ALL") params.set("venue", venueFilter);
-    const selectedDates = Array.isArray(dateFilter) ? dateFilter.filter(Boolean) : [];
-    if (selectedDates.length > 0) params.set("raceDate", selectedDates.join(","));
+    if (dateFilter) params.set("raceDate", dateFilter);
     if (raceTypeFilter && raceTypeFilter !== "ALL") params.set("raceType", raceTypeFilter);
     if (raceNoFilter && raceNoFilter !== "ALL") params.set("raceNo", raceNoFilter);
     if (categoryFilter && categoryFilter !== "ALL") params.set("category", categoryFilter);
@@ -986,24 +984,20 @@ function RatingEngineContent() {
               />
             </div>
 
-            {/* Date dropdown */}
+            {/* Date picker */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">RACE DATE</label>
-              <FilterSelect
-                multiple
-                calendar
+              <input
+                type="date"
+                aria-label="RACE DATE"
                 value={dateFilter}
-                onChange={(val) => {
-                  setDateFilter(Array.isArray(val) ? val : []);
+                onChange={(e) => {
+                  setDateFilter(e.target.value);
                   setRaceNoFilter("ALL");
                   setSelectedRaceId("ALL");
                   setSelectedHorseId(null);
                 }}
-                placeholder="All Dates"
-                ariaLabel="RACE DATE"
-                wrapperClassName="w-full xl:w-auto"
-                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
-                options={filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) }))}
+                className="w-full xl:w-auto h-11 xl:h-9 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
               />
             </div>
 
