@@ -6,7 +6,7 @@ import AppShell from "@/components/AppShell";
 import PageTitle from "@/components/PageTitle";
 import StepTile from "@/components/StepTile";
 import { useAuth } from "@/lib/AuthContext";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
 import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
@@ -701,11 +701,7 @@ function AuditContent() {
                     {loading ? (
                       <TableLoadingRows colSpan={6} rows={3} />
                     ) : entries.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-12 text-center text-xs text-slate-400">
-                          No audit records match the selected filters.
-                        </td>
-                      </tr>
+                      <TableEmptyRows colSpan={6} rows={3} />
                     ) : (
                       entries.map((item) => {
                         const isSelected = selectedEntry?.id === item.id;
@@ -815,11 +811,7 @@ function AuditContent() {
                     {loading ? (
                       <TableLoadingRows colSpan={10} rows={3} />
                     ) : entries.length === 0 ? (
-                      <tr>
-                        <td colSpan={10} className="px-4 py-12 text-center text-xs text-slate-400">
-                          No override records match the selected filters.
-                        </td>
-                      </tr>
+                      <TableEmptyRows colSpan={10} rows={3} />
                     ) : (
                       entries.map((item) => {
                         const isSelected = selectedEntry?.id === item.id;
@@ -911,6 +903,15 @@ function AuditContent() {
               )}
             </div>
             {loading && <TableLoadingOverlay message="Loading audit records..." />}
+            {!loading && entries.length === 0 && (
+              <TableEmptyOverlay>
+                <p className="text-xs text-slate-400">
+                  {!isOverridesMode && isAdmin
+                    ? "No audit records match the selected filters."
+                    : "No override records match the selected filters."}
+                </p>
+              </TableEmptyOverlay>
+            )}
           </div>
 
           {/* Server-side Pagination Bar */}

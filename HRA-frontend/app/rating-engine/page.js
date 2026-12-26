@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import OverrideDialog from "@/components/OverrideDialog";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
 import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, invalidateAllScreenCaches } from "@/lib/clientCache";
@@ -1257,67 +1257,12 @@ function RatingEngineContent() {
                     colSpan={canOverride ? 14 : 13}
                     rows={3}
                   />
-                ) : error ? (
-                <tr>
-                  <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-red-600">{error}</p>
-                    <button
-                      type="button"
-                      onClick={() => loadRaces()}
-                      className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  </td>
-                </tr>
-              ) : currentHorses.length === 0 ? (
-                <tr>
-                  <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
-                    {races.length === 0 && reportCheckFailed ? (
-                      <div className="inline-flex flex-col items-center gap-2 text-slate-700">
-                        <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
-                        <p className="text-sm font-semibold">
-                          Checking storage and verifying daily reports...
-                        </p>
-                        <p className="text-xs text-slate-400">
-                          Waiting for backend report verification. Updates automatically.
-                        </p>
-                      </div>
-                    ) : races.length === 0 && heldDates.length > 0 ? (
-                      <div className="inline-block max-w-2xl text-left px-4 py-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                        <div className="flex items-start gap-2.5">
-                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          <div className="space-y-1 text-xs">
-                            <p className="text-sm font-semibold text-amber-950">
-                              Ratings are on hold. Upload the missing daily reports to start auto-rating:
-                            </p>
-                            <ul className="space-y-0.5 font-medium">
-                              {heldDates.map((h) => (
-                                <li key={h.raceDate}>
-                                  • {h.raceDateFormatted || formatDisplayDate(h.raceDate)}: {formatMissingReportsText(h.missingReports)}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <p className="text-sm font-semibold text-slate-700">
-                          {races.length === 0
-                            ? "No current races available."
-                            : "No horse data found for this race."}
-                        </p>
-                        <p className="text-xs text-slate-400 mt-1">
-                          {races.length === 0
-                            ? "Current race files are ingested automatically when available."
-                            : "Please select another race from the filters above."}
-                        </p>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ) : (
+                ) : error || currentHorses.length === 0 ? (
+                  <TableEmptyRows
+                    colSpan={canOverride ? 14 : 13}
+                    rows={races.length === 0 && heldDates.length > 0 ? 4 : 3}
+                  />
+                ) : (
                 paginatedHorses.map((h) => {
                   const isSelected = activeHorse?.id === h.id;
                   const isOverridden = workingDecisions[h.id]?.overridden || h.overridden;
@@ -1452,6 +1397,64 @@ function RatingEngineContent() {
           </table>
         </div>
         {loading && <TableLoadingOverlay message="Checking storage & processing current race files..." />}
+        {!loading && error && (
+          <TableEmptyOverlay>
+            <p className="text-sm font-semibold text-red-600">{error}</p>
+            <button
+              type="button"
+              onClick={() => loadRaces()}
+              className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </TableEmptyOverlay>
+        )}
+        {!loading && !error && currentHorses.length === 0 && (
+          <TableEmptyOverlay>
+            {races.length === 0 && reportCheckFailed ? (
+              <div className="inline-flex flex-col items-center gap-2 text-slate-700">
+                <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
+                <p className="text-sm font-semibold">
+                  Checking storage and verifying daily reports...
+                </p>
+                <p className="text-xs text-slate-400">
+                  Waiting for backend report verification. Updates automatically.
+                </p>
+              </div>
+            ) : races.length === 0 && heldDates.length > 0 ? (
+              <div className="inline-block max-w-2xl text-left px-4 py-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-xs">
+                    <p className="text-sm font-semibold text-amber-950">
+                      Ratings are on hold. Upload the missing daily reports to start auto-rating:
+                    </p>
+                    <ul className="space-y-0.5 font-medium">
+                      {heldDates.map((h) => (
+                        <li key={h.raceDate}>
+                          • {h.raceDateFormatted || formatDisplayDate(h.raceDate)}: {formatMissingReportsText(h.missingReports)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm font-semibold text-slate-700">
+                  {races.length === 0
+                    ? "No current races available."
+                    : "No horse data found for this race."}
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  {races.length === 0
+                    ? "Current race files are ingested automatically when available."
+                    : "Please select another race from the filters above."}
+                </p>
+              </>
+            )}
+          </TableEmptyOverlay>
+        )}
         </div>
 
         {/* Pagination Bar */}

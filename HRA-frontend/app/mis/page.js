@@ -4,7 +4,7 @@ import { Suspense, useState, useEffect, useMemo, useCallback, useRef } from "rea
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
 import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, removeCachedEntry } from "@/lib/clientCache";
@@ -786,28 +786,8 @@ function MisContent() {
                   colSpan={30}
                   rows={3}
                 />
-              ) : syncError ? (
-                <tr>
-                  <td colSpan={30} className="px-6 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-red-600">{syncError}</p>
-                    <button
-                      type="button"
-                      onClick={() => fetchMisData(true, 0)}
-                      className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  </td>
-                </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td colSpan={30} className="px-6 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-slate-700">No current races. Upload a race file.</p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Once races are reviewed and confirmed in the Rating Engine, their finalized decisions appear here in MIS.
-                    </p>
-                  </td>
-                </tr>
+              ) : syncError || rows.length === 0 ? (
+                <TableEmptyRows colSpan={30} rows={3} />
               ) : (
                 rows.map((h) => {
                   const isSelected = selectedRow?.id === h.id;
@@ -999,6 +979,26 @@ function MisContent() {
             message="Loading MIS records from storage & server..."
             topOffset="var(--hra-table-grouped-header-h)"
           />
+        )}
+        {!loading && syncError && (
+          <TableEmptyOverlay topOffset="var(--hra-table-grouped-header-h)">
+            <p className="text-sm font-semibold text-red-600">{syncError}</p>
+            <button
+              type="button"
+              onClick={() => fetchMisData(true, 0)}
+              className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </TableEmptyOverlay>
+        )}
+        {!loading && !syncError && rows.length === 0 && (
+          <TableEmptyOverlay topOffset="var(--hra-table-grouped-header-h)">
+            <p className="text-sm font-semibold text-slate-700">No current races. Upload a race file.</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Once races are reviewed and confirmed in the Rating Engine, their finalized decisions appear here in MIS.
+            </p>
+          </TableEmptyOverlay>
         )}
         </div>
 

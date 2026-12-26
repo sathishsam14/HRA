@@ -68,3 +68,30 @@ export function TableLoadingRows({ colSpan, rows = 3 }) {
     </>
   );
 }
+
+export function TableEmptyRows({ colSpan, rows = 3 }) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, rowIdx) => (
+        <tr key={rowIdx} aria-hidden="true" className="h-[var(--hra-table-row-h)]">
+          <td colSpan={colSpan} />
+        </tr>
+      ))}
+    </>
+  );
+}
+
+export function TableEmptyOverlay({
+  children,
+  topOffset = "var(--hra-table-header-h)",
+}) {
+  return (
+    <div
+      className="absolute inset-x-0 z-10 flex items-center justify-center px-5 py-4 bg-white overflow-y-auto text-center text-slate-500"
+      style={{ top: topOffset, bottom: "var(--hra-table-scrollbar-h)" }}
+      data-testid="table-empty-overlay"
+    >
+      <div className="max-w-2xl">{children}</div>
+    </div>
+  );
+}

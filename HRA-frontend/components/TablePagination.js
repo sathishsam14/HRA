@@ -35,6 +35,10 @@ export default function TablePagination({
     }
   }, [safeCurrentPage]);
 
+  if (loading || !totalCount || totalCount <= 0) {
+    return null;
+  }
+
   return (
     <div className="px-4 sm:px-6 py-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
       <div className="flex-shrink-0">

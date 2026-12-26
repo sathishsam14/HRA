@@ -6,7 +6,7 @@ import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
 import { FileText, AlertTriangle, Activity } from "lucide-react";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
 import { formatDisplayDate } from "@/lib/displayFormat";
 
@@ -354,14 +354,7 @@ function DashboardContent() {
                   {loading ? (
                     <TableLoadingRows colSpan={6} rows={3} />
                   ) : waitingRaces.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
-                        <div className="flex flex-col items-center justify-center py-2">
-                          <p className="text-sm font-semibold text-slate-700">No current races available.</p>
-                          <p className="text-xs text-slate-400 mt-0.5">Incoming race cards awaiting handicapper review will appear here once ingested.</p>
-                        </div>
-                      </td>
-                    </tr>
+                    <TableEmptyRows colSpan={6} rows={3} />
                   ) : (
                     waitingRaces.map((race) => (
                       <tr key={race.id} className="group h-[var(--hra-table-row-h)] hover:bg-[#F8FAFC] transition-colors">
@@ -387,6 +380,14 @@ function DashboardContent() {
               </table>
             </div>
             {loading && <TableLoadingOverlay message="Checking storage & loading races..." />}
+            {!loading && waitingRaces.length === 0 && (
+              <TableEmptyOverlay>
+                <div className="flex flex-col items-center justify-center py-2">
+                  <p className="text-sm font-semibold text-slate-700">No current races available.</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Incoming race cards awaiting handicapper review will appear here once ingested.</p>
+                </div>
+              </TableEmptyOverlay>
+            )}
           </div>
         </div>
 
