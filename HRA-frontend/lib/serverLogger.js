@@ -15,7 +15,7 @@ function formatIstTimestamp(date = new Date()) {
   return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second} IST`;
 }
 
-export function sanitizeServerLogMessage(errOrMsg, maxLen = 360) {
+function sanitizeServerLogMessage(errOrMsg, maxLen = 360) {
   let text = sanitizeAuditErrorMessage(errOrMsg, maxLen + 80);
   text = text.replace(
     /\b([A-Za-z0-9_.-]*(?:cookie|hra_session|password|passwd|pass|token|secret|api[_-]?key|apikey|authorization|database_url|private[_-]?key))\s*([:=])\s*([^\s,;]+)/gi,

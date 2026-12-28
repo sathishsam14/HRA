@@ -1,5 +1,6 @@
 import { db } from "./db.js";
 import { loadRaceExtrasLookup } from "./rating/raceExtras.js";
+import { fetchDateReportAvailability } from "./rating/pythonData.js";
 import { getPythonApiUrl, getPythonHeaders } from "./pythonApi.js";
 import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "./auditLog.js";
 
@@ -51,14 +52,63 @@ export async function rateMeeting(tx = null, userId = null) {
   });
 
   if (openRaces.length === 0) {
-    return { ok: true, racesRated: 0, entriesRated: 0, results: [] };
+    return { ok: true, racesRated: 0, entriesRated: 0, results: [], heldDates: [], reportCheckFailed: false };
+  }
+
+  const allRaceDates = Array.from(
+    new Set(
+      openRaces
+        .map((r) => (r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null))
+        .filter(Boolean)
+    )
+  ).sort();
+
+  const pythonApiUrl = getPythonApiUrl();
+  const availCheck = await fetchDateReportAvailability(allRaceDates, pythonApiUrl);
+  if (!availCheck.ok) {
+    return {
+      ok: false,
+      racesRated: 0,
+      entriesRated: 0,
+      results: [],
+      heldDates: [],
+      reportCheckFailed: true,
+      error: "Could not verify daily report availability",
+    };
+  }
+
+  const missingFiles = Array.isArray(availCheck.missingFiles) ? availCheck.missingFiles : [];
+  if (missingFiles.length > 0) {
+    return {
+      ok: true,
+      racesRated: 0,
+      entriesRated: 0,
+      results: [],
+      heldDates: allRaceDates,
+      missingFiles,
+      reportCheckFailed: false,
+    };
+  }
+
+  const readyRaces = openRaces;
+  const raceDates = allRaceDates;
+
+  if (readyRaces.length === 0) {
+    return {
+      ok: true,
+      racesRated: 0,
+      entriesRated: 0,
+      results: [],
+      heldDates: [],
+      reportCheckFailed: false,
+    };
   }
 
   const meetingEntries = [];
   const entryMap = new Map();
   const getRaceExtra = await loadRaceExtrasLookup(client);
 
-  for (const race of openRaces) {
+  for (const race of readyRaces) {
     const detectedType = raceType(race.category);
     if (detectedType && race.raceType !== detectedType) {
       await client.race.update({
@@ -106,16 +156,8 @@ export async function rateMeeting(tx = null, userId = null) {
     }
   }
 
-  const raceDates = Array.from(
-    new Set(
-      openRaces
-        .map((r) => (r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null))
-        .filter(Boolean)
-    )
-  ).sort();
-
-  const pythonApiUrl = getPythonApiUrl();
   if (raceDates.length > 0) {
+    let appendBlocked = false;
     try {
       const appendRes = await fetch(`${pythonApiUrl}/api/append-day-reports`, {
         method: "POST",
@@ -124,7 +166,19 @@ export async function rateMeeting(tx = null, userId = null) {
       });
       if (appendRes.ok) {
         const appendData = await appendRes.json().catch(() => ({}));
+        if (Array.isArray(appendData?.missing_report_files) && appendData.missing_report_files.length > 0) {
+          return {
+            ok: true,
+            racesRated: 0,
+            entriesRated: 0,
+            results: [],
+            heldDates: raceDates,
+            missingFiles: appendData.missing_report_files,
+            reportCheckFailed: false,
+          };
+        }
         if (appendData?.success === false) {
+          appendBlocked = true;
           const safeErr = sanitizeAuditErrorMessage(appendData.detail || appendData.message || "Pre-rating report append failed");
           await safeWriteAuditLog({
             userId: typeof userId === "number" ? userId : null,
@@ -138,6 +192,7 @@ export async function rateMeeting(tx = null, userId = null) {
           console.warn("[RATE] Pre-rating report append warnings:", appendData.warnings);
         }
       } else {
+        appendBlocked = true;
         console.warn(`[RATE] Python backend /api/append-day-reports returned status: ${appendRes.status}`);
         const safeErr = `Pre-rating report append returned HTTP ${appendRes.status}`;
         await safeWriteAuditLog({
@@ -150,6 +205,7 @@ export async function rateMeeting(tx = null, userId = null) {
         });
       }
     } catch (appendErr) {
+      appendBlocked = true;
       console.warn(`[RATE] Could not reach /api/append-day-reports at ${pythonApiUrl}:`, appendErr.message);
       const safeErr = sanitizeAuditErrorMessage(appendErr);
       await safeWriteAuditLog({
@@ -160,6 +216,17 @@ export async function rateMeeting(tx = null, userId = null) {
         reason: safeErr,
         after: { scope: "Master append failure", raceDates, message: safeErr },
       });
+    }
+    if (appendBlocked) {
+      return {
+        ok: false,
+        racesRated: 0,
+        entriesRated: 0,
+        results: [],
+        heldDates: [],
+        reportCheckFailed: true,
+        error: "Failed to merge daily reports into master before rating",
+      };
     }
   }
 
@@ -196,12 +263,12 @@ export async function rateMeeting(tx = null, userId = null) {
       userId: typeof userId === "number" ? userId : null,
       action: AUDIT_ACTIONS.ERROR,
       entity: "Race",
-      entityId: openRaces.map((r) => r.id).join(","),
+      entityId: readyRaces.map((r) => r.id).join(","),
       reason: safeErr,
       after: {
         scope: "Rating generation failure",
         raceDates,
-        racesAttempted: openRaces.length,
+        racesAttempted: readyRaces.length,
         message: safeErr,
       },
     });
@@ -210,6 +277,8 @@ export async function rateMeeting(tx = null, userId = null) {
       racesRated: 0,
       entriesRated: 0,
       results: [],
+      heldDates: [],
+      reportCheckFailed: false,
       error: "Python /api/predict-meeting did not return predictions",
     };
   }
@@ -242,21 +311,23 @@ export async function rateMeeting(tx = null, userId = null) {
   await safeWriteAuditLog({
     action: AUDIT_ACTIONS.GENERATE_RATINGS,
     entity: "Race",
-    entityId: openRaces.map((r) => r.id).join(","),
+    entityId: readyRaces.map((r) => r.id).join(","),
     userId: typeof userId === "number" ? userId : null,
-    reason: `Generated ratings for ${ratings.length} horse(s) across ${openRaces.length} race(s)`,
+    reason: `Generated ratings for ${ratings.length} horse(s) across ${readyRaces.length} race(s)`,
     after: {
-      raceIds: openRaces.map((r) => r.id),
+      raceIds: readyRaces.map((r) => r.id),
       raceDates,
-      racesRated: openRaces.length,
+      racesRated: readyRaces.length,
       entriesRated: ratings.length,
     },
   });
 
   return {
     ok: true,
-    racesRated: openRaces.length,
+    racesRated: readyRaces.length,
     entriesRated: ratings.length,
     results: ratings,
+    heldDates: [],
+    reportCheckFailed: false,
   };
 }

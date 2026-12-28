@@ -5,45 +5,29 @@ import { useRouter, useSearchParams } from "next/navigation";
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import OverrideDialog from "@/components/OverrideDialog";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
+import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, invalidateAllScreenCaches } from "@/lib/clientCache";
+import {
+  REPORT_SOURCES,
+  REPORT_SHORT_LABELS,
+  getSignedChangeClass,
+  formatSignedChange,
+  formatDisplayDate,
+  getOrdinal,
+  formatMissingReportFilesText,
+} from "@/lib/displayFormat";
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, ROLES } from "@/lib/permissions";
 import {
-  FileText,
-  FileSpreadsheet,
-  History,
   AlertTriangle,
   Lock,
   CheckCircle2,
-  Calendar,
-  ChevronDown,
-  Layers,
-  Send,
-  SlidersHorizontal,
   Loader2,
   Download,
   Sparkles,
 } from "lucide-react";
-
-function getOrdinal(n) {
-  if (!n) return "";
-  const s = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return s[(v - 20) % 10] || s[v] || s[0];
-}
-
-function formatDisplayDate(dateStr) {
-  if (!dateStr) return "";
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return String(dateStr);
-  return d.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
 
 function formatReportDate(isoStr) {
   if (!isoStr) return null;
@@ -98,7 +82,7 @@ function RatingEngineContent() {
 
   // Filter state
   const [venueFilter, setVenueFilter] = useState("ALL");
-  const [dateFilter, setDateFilter] = useState([]);
+  const [dateFilter, setDateFilter] = useState("");
   const [raceTypeFilter, setRaceTypeFilter] = useState("ALL");
   const [raceNoFilter, setRaceNoFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
@@ -124,6 +108,8 @@ function RatingEngineContent() {
     }
   );
   const [races, setRaces] = useState(initialRatingCached?.races || []);
+  const [missingReportFiles, setMissingReportFiles] = useState(initialRatingCached?.missingReportFiles || []);
+  const [reportCheckFailed, setReportCheckFailed] = useState(Boolean(initialRatingCached?.reportCheckFailed));
   const [selectedRaceId, setSelectedRaceId] = useState(() => {
     if (initialRatingCached?.races?.length > 0) return "ALL";
     return null;
@@ -202,8 +188,7 @@ function RatingEngineContent() {
 
     const params = new URLSearchParams();
     if (venueFilter !== "ALL") params.set("venue", venueFilter);
-    const selectedDates = Array.isArray(dateFilter) ? dateFilter.filter(Boolean) : [];
-    if (selectedDates.length > 0) params.set("raceDate", selectedDates.join(","));
+    if (dateFilter) params.set("raceDate", dateFilter);
     if (raceTypeFilter !== "ALL") params.set("raceType", raceTypeFilter);
     if (raceNoFilter !== "ALL") params.set("raceNo", raceNoFilter);
     if (categoryFilter !== "ALL") params.set("category", categoryFilter);
@@ -226,6 +211,8 @@ function RatingEngineContent() {
         }
       );
       setRaces(data.races || []);
+      setMissingReportFiles(Array.isArray(data.missingReportFiles) ? data.missingReportFiles : []);
+      setReportCheckFailed(Boolean(data.reportCheckFailed));
       if (data.patternInfo) {
         setPatternInfo(data.patternInfo);
       }
@@ -314,13 +301,20 @@ function RatingEngineContent() {
           return;
         }
         slowRetryStepRef.current = 0;
-        if (Array.isArray(data.races) && data.races.length > 0) {
+        const nextMissingFiles = Array.isArray(data.missingReportFiles) ? data.missingReportFiles : [];
+        const nextCheckFailed = Boolean(data.reportCheckFailed);
+        if (Array.isArray(data.races) && data.races.length > 0 && nextMissingFiles.length === 0 && !nextCheckFailed) {
           const ts = setCachedEntry(cacheKey, data);
           setLastUpdatedAt(ts);
         } else {
           clearClientRatingCache();
         }
-        if (!silent || (Array.isArray(data.races) && data.races.length > 0)) {
+        const hasHoldUpdate =
+          nextMissingFiles.length > 0 ||
+          nextCheckFailed ||
+          missingReportFiles.length > 0 ||
+          reportCheckFailed;
+        if (!silent || (Array.isArray(data.races) && data.races.length > 0) || hasHoldUpdate) {
           applyPayload(data);
         }
       } catch (err) {
@@ -381,9 +375,9 @@ function RatingEngineContent() {
     loadRaces();
   }, [venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter]);
 
-  // Silent background check ONLY while no races are present (stops automatically once races load)
+  // Silent background check while no ready races are shown OR missing report files / failed check need 15s polling
   useEffect(() => {
-    if (error || races.length > 0) return;
+    if (error || (races.length > 0 && missingReportFiles.length === 0 && !reportCheckFailed)) return;
 
     const POLL_INTERVAL_MS = 15000;
     const runSilentCheck = () => {
@@ -411,7 +405,7 @@ function RatingEngineContent() {
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [error, races.length]);
+  }, [error, races.length, missingReportFiles.length, reportCheckFailed]);
 
   // Selected race object
   const currentRace = useMemo(() => {
@@ -446,8 +440,24 @@ function RatingEngineContent() {
     });
   }, [selectedRaceId, raceNoFilter, races, currentRace, workingDecisions]);
 
-  // Real count of horses, races, dates on screen (Requirement 4)
+  // Real count of horses, races, dates on screen
   const totalMatchingHorses = currentHorses.length;
+
+  // Client-side pagination for Rating Engine table
+  const [currentPage, setCurrentPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(25);
+
+  const totalPages = Math.max(1, Math.ceil(totalMatchingHorses / rowsPerPage));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * rowsPerPage;
+  const paginatedHorses = useMemo(
+    () => currentHorses.slice(startIndex, startIndex + rowsPerPage),
+    [currentHorses, startIndex, rowsPerPage]
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter, selectedRaceId]);
   const totalMatchingRaces = useMemo(() => {
     return new Set(currentHorses.map((h) => `${h.raceDate}_${h.raceNo}`)).size;
   }, [currentHorses]);
@@ -467,8 +477,7 @@ function RatingEngineContent() {
       }
     }
     if (venueFilter && venueFilter !== "ALL") params.set("venue", venueFilter);
-    const selectedDates = Array.isArray(dateFilter) ? dateFilter.filter(Boolean) : [];
-    if (selectedDates.length > 0) params.set("raceDate", selectedDates.join(","));
+    if (dateFilter) params.set("raceDate", dateFilter);
     if (raceTypeFilter && raceTypeFilter !== "ALL") params.set("raceType", raceTypeFilter);
     if (raceNoFilter && raceNoFilter !== "ALL") params.set("raceNo", raceNoFilter);
     if (categoryFilter && categoryFilter !== "ALL") params.set("category", categoryFilter);
@@ -508,7 +517,7 @@ function RatingEngineContent() {
     }
   };
 
-  // Target race to confirm for sticky bottom bar (Requirement 5)
+  // Target race to confirm for sticky bottom bar
   const [targetConfirmRaceId, setTargetConfirmRaceId] = useState(null);
 
   const openConfirmRaces = useMemo(() => {
@@ -975,23 +984,20 @@ function RatingEngineContent() {
               />
             </div>
 
-            {/* Date dropdown */}
+            {/* Date picker */}
             <div className="relative">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">RACE DATE</label>
-              <FilterSelect
-                multiple
+              <input
+                type="date"
+                aria-label="RACE DATE"
                 value={dateFilter}
-                onChange={(val) => {
-                  setDateFilter(Array.isArray(val) ? val : []);
+                onChange={(e) => {
+                  setDateFilter(e.target.value);
                   setRaceNoFilter("ALL");
                   setSelectedRaceId("ALL");
                   setSelectedHorseId(null);
                 }}
-                placeholder="All Dates"
-                ariaLabel="RACE DATE"
-                wrapperClassName="w-full xl:w-auto"
-                buttonClassName="w-full xl:w-auto h-11 xl:h-9 px-3"
-                options={filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) }))}
+                className="w-full xl:w-auto h-11 xl:h-9 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
               />
             </div>
 
@@ -1173,7 +1179,7 @@ function RatingEngineContent() {
           <TableProgressBar active={loading || refreshing} />
           <div
             className={`hra-table-scroll relative ${
-              !loading && !error && currentHorses.length >= 5 ? "hra-table-scroll-5rows" : ""
+              !loading && !error && paginatedHorses.length >= 5 ? "hra-table-scroll-5rows" : ""
             }`}
           >
             <table className="w-full text-left border-collapse">
@@ -1231,43 +1237,18 @@ function RatingEngineContent() {
                     colSpan={canOverride ? 14 : 13}
                     rows={3}
                   />
-                ) : error ? (
-                <tr>
-                  <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-red-600">{error}</p>
-                    <button
-                      type="button"
-                      onClick={() => loadRaces()}
-                      className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  </td>
-                </tr>
-              ) : currentHorses.length === 0 ? (
-                <tr>
-                  <td colSpan={canOverride ? 14 : 13} className="px-5 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-slate-700">
-                      {races.length === 0
-                        ? "No current races available."
-                        : "No horse data found for this race."}
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {races.length === 0
-                        ? "Current race files are ingested automatically when available."
-                        : "Please select another race from the filters above."}
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                currentHorses.map((h) => {
+                ) : error || currentHorses.length === 0 ? (
+                  <TableEmptyRows
+                    colSpan={canOverride ? 14 : 13}
+                    rows={3}
+                  />
+                ) : (
+                paginatedHorses.map((h) => {
                   const isSelected = activeHorse?.id === h.id;
                   const isOverridden = workingDecisions[h.id]?.overridden || h.overridden;
                   const effectiveChange = workingDecisions[h.id]?.finalChange ?? h.finalChange ?? 0;
                   const effectiveRating = workingDecisions[h.id]?.finalRating ?? h.finalRating ?? "—";
                   const changeNum = Number(effectiveChange);
-                  const isPositive = changeNum > 0;
-                  const isNegative = changeNum < 0;
 
                   return (
                     <tr
@@ -1325,16 +1306,8 @@ function RatingEngineContent() {
                       </td>
                       {/* Change */}
                       <td className="px-3 py-3 text-sm font-bold text-right whitespace-nowrap tabular-nums">
-                        <span
-                          className={
-                            isPositive
-                              ? "text-[#166534]"
-                              : isNegative
-                              ? "text-[#991B1B]"
-                              : "text-[#64748B]"
-                          }
-                        >
-                          {isPositive ? `+${changeNum}` : changeNum}
+                        <span className={getSignedChangeClass(changeNum)}>
+                          {formatSignedChange(changeNum)}
                         </span>
                       </td>
                       {/* Suggested Rating */}
@@ -1404,7 +1377,72 @@ function RatingEngineContent() {
           </table>
         </div>
         {loading && <TableLoadingOverlay message="Checking storage & processing current race files..." />}
+        {!loading && error && (
+          <TableEmptyOverlay>
+            <p className="text-sm font-semibold text-red-600">{error}</p>
+            <button
+              type="button"
+              onClick={() => loadRaces()}
+              className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </TableEmptyOverlay>
+        )}
+        {!loading && !error && currentHorses.length === 0 && (
+          <TableEmptyOverlay>
+            {races.length === 0 && reportCheckFailed ? (
+              <div className="inline-flex flex-col items-center gap-2 text-slate-700">
+                <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
+                <p className="text-sm font-semibold">
+                  Checking storage and verifying daily reports...
+                </p>
+                <p className="text-xs text-slate-400">
+                  Waiting for backend report verification. Updates automatically.
+                </p>
+              </div>
+            ) : races.length === 0 && missingReportFiles.length > 0 ? (
+              <div className="inline-flex flex-col items-center gap-2 text-amber-900">
+                <AlertTriangle className="w-5 h-5 text-amber-600" />
+                <p className="text-sm font-semibold">
+                  {formatMissingReportFilesText(missingReportFiles)}
+                </p>
+                <p className="text-xs text-slate-500">
+                  Auto-rating will start once all four report files are uploaded.
+                </p>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm font-semibold text-slate-700">
+                  {races.length === 0
+                    ? "No current races available."
+                    : "No horse data found for this race."}
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  {races.length === 0
+                    ? "Current race files are ingested automatically when available."
+                    : "Please select another race from the filters above."}
+                </p>
+              </>
+            )}
+          </TableEmptyOverlay>
+        )}
         </div>
+
+        {/* Pagination Bar */}
+        <TablePagination
+          currentPage={safeCurrentPage}
+          totalPages={totalPages}
+          rowsPerPage={rowsPerPage}
+          totalCount={totalMatchingHorses}
+          visibleCount={paginatedHorses.length}
+          loading={loading}
+          onPageChange={setCurrentPage}
+          onRowsPerPageChange={(nextRows) => {
+            setRowsPerPage(nextRows);
+            setCurrentPage(1);
+          }}
+        />
       </div>
       </div>
 
@@ -1452,20 +1490,9 @@ function RatingEngineContent() {
                   <span className="text-[10px] text-slate-500 block font-semibold uppercase tracking-wider">
                     Recommended Change
                   </span>
-                  {(() => {
-                    const recChg = Number(activeHorse.recommendedChange ?? 0);
-                    const recColor =
-                      recChg > 0
-                        ? "text-[#166534]"
-                        : recChg < 0
-                        ? "text-[#991B1B]"
-                        : "text-[#64748B]";
-                    return (
-                      <span className={`text-base font-bold tabular-nums ${recColor}`}>
-                        {recChg > 0 ? `+${recChg}` : recChg} pts
-                      </span>
-                    );
-                  })()}
+                  <span className={`text-base font-bold tabular-nums ${getSignedChangeClass(activeHorse.recommendedChange ?? 0)}`}>
+                    {formatSignedChange(Number(activeHorse.recommendedChange ?? 0))} pts
+                  </span>
                 </div>
                 <div className="px-3.5 py-1.5 rounded-lg bg-[#EFF6FF] border border-blue-200 text-right">
                   <span className="text-[10px] text-[#2563EB] block font-semibold uppercase tracking-wider">
@@ -1660,29 +1687,14 @@ function RatingEngineContent() {
                       <span className="font-semibold text-slate-900">
                         {loadedReportSources.length > 0
                           ? loadedReportSources
-                              .map((s) =>
-                                s === "vet"
-                                  ? "Vet"
-                                  : s === "starter"
-                                  ? "Starter"
-                                  : s === "incident"
-                                  ? "Incidence"
-                                  : s === "stewards"
-                                  ? "Stipe"
-                                  : s
-                              )
+                              .map((s) => REPORT_SHORT_LABELS[s] || s)
                               .join(", ")
                           : "None"}
                       </span>
                     </div>
                     {activeHorseRace?.reportAvailability && (
                       <div className="space-y-1 text-[11px] bg-white/80 rounded border border-slate-200/80 p-2">
-                        {[
-                          { key: "starter", label: "Starter" },
-                          { key: "vet", label: "Veterinary" },
-                          { key: "incident", label: "Incidence" },
-                          { key: "stewards", label: "Stipe" },
-                        ].map(({ key, label }) => {
+                        {REPORT_SOURCES.map(({ key, label }) => {
                           const st = activeHorseRace.reportAvailability?.[key];
                           const isMissing = !st || st.source === "missing";
                           return (

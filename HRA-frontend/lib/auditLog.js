@@ -273,3 +273,32 @@ export function summarizeAuditRow(log, horseNameMap = null) {
     details,
   };
 }
+
+export function formatIST(dateObj) {
+  if (!dateObj) return "—";
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+  if (isNaN(d.getTime())) return "—";
+  return (
+    new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true,
+    }).format(d) + " IST"
+  );
+}
+
+export function parseIstDateBoundary(dateStr, isEnd = false) {
+  if (!dateStr) return null;
+  const trimmed = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const d = new Date(`${trimmed}T${isEnd ? "23:59:59.999" : "00:00:00.000"}+05:30`);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(trimmed);
+  return isNaN(d.getTime()) ? null : d;
+}

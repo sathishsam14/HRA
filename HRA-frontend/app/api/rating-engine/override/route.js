@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
 import { applyOverride } from "@/lib/rate.js";
+import { fetchDateReportAvailability, formatMissingReportFilesText } from "@/lib/rating/pythonData.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 import { logServerError } from "@/lib/serverLogger";
 
@@ -49,6 +50,37 @@ export async function POST(request) {
     if (entry.race.status === "REVIEWED") {
       return NextResponse.json(
         { error: "Cannot modify or override an entry on a REVIEWED race" },
+        { status: 400 }
+      );
+    }
+
+    if (!entry.rating) {
+      return NextResponse.json(
+        { error: "Cannot override an entry without an automated rating" },
+        { status: 400 }
+      );
+    }
+
+    const openRacesForHold = await db.race.findMany({
+      where: { status: "OPEN" },
+      select: { raceDate: true },
+    });
+    const openDatesForHold = Array.from(
+      new Set([
+        entry.race.raceDate.toISOString().slice(0, 10),
+        ...openRacesForHold.map((r) => r.raceDate.toISOString().slice(0, 10)),
+      ])
+    ).sort();
+    const availRes = await fetchDateReportAvailability(openDatesForHold);
+    if (!availRes.ok) {
+      return NextResponse.json(
+        { error: "Cannot verify daily reports for this race date; override is on hold" },
+        { status: 400 }
+      );
+    }
+    if (Array.isArray(availRes.missingFiles) && availRes.missingFiles.length > 0) {
+      return NextResponse.json(
+        { error: formatMissingReportFilesText(availRes.missingFiles) },
         { status: 400 }
       );
     }

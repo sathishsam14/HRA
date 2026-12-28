@@ -1,5 +1,5 @@
 // app/api/mis/route.js
-// Server-paginated API for the 27 statutory MIS columns with Venue, Date, Season, Type, Category filters.
+// Server-paginated API for the 30 statutory MIS columns with Venue, Date, Season, Type, Category filters.
 // Combines confirmed current-season races (REVIEWED) with all master Excel (BSM.xlsx) records.
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,9 @@ import {
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
+import { formatDisplayDate } from "@/lib/displayFormat";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request) {
   let session = null;
@@ -24,6 +27,17 @@ export async function GET(request) {
     await requireRole(PERMISSIONS.VIEW_MIS, session);
 
     const { searchParams } = new URL(request.url);
+    const rawDateFrom = (searchParams.get("dateFrom") || "").trim();
+    const rawDateTo = (searchParams.get("dateTo") || "").trim();
+    const dateFrom = ISO_DATE_RE.test(rawDateFrom) ? rawDateFrom : "";
+    const dateTo = ISO_DATE_RE.test(rawDateTo) ? rawDateTo : "";
+
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return NextResponse.json(
+        { error: "From Date cannot be later than To Date." },
+        { status: 400 }
+      );
+    }
     const pythonApiUrl = getPythonApiUrl();
     const masterRes = await fetch(`${pythonApiUrl}/api/master-records`, {
       headers: getPythonHeaders(),
@@ -40,7 +54,6 @@ export async function GET(request) {
 
     const payload = await getCachedData("mis_report", cacheKey, async () => {
       const venue = searchParams.get("venue");
-      const raceDate = searchParams.get("raceDate");
       const season = searchParams.get("season");
       const raceType = searchParams.get("raceType");
       const category = searchParams.get("category");
@@ -86,11 +99,7 @@ export async function GET(request) {
           id: e.id,
           venue: r.venue || "—",
           raceDate: raceIsoDate,
-          raceDateFormatted: r.raceDate.toLocaleDateString("en-GB", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-          }),
+          raceDateFormatted: formatDisplayDate(r.raceDate),
           raceSeason: r.season || "—",
           raceType: r.raceType || "—",
           raceCategory: r.category || "—",
@@ -175,17 +184,18 @@ export async function GET(request) {
         ).filter((c) => c && c !== "—").sort(),
       };
 
-      const selectedDates =
-        raceDate && raceDate !== "ALL"
-          ? raceDate
-              .split(",")
-              .map((s) => s.trim())
-              .filter((s) => s && s !== "ALL")
-          : [];
       const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
       const filtered = combinedRows.filter((r) => {
         if (venue && venue !== "ALL" && r.venue !== venue) return false;
-        if (selectedDates.length > 0 && !selectedDates.includes(r.raceDate)) return false;
+        if (dateFrom && dateTo) {
+          if (!r.raceDate || r.raceDate === "—" || r.raceDate < dateFrom || r.raceDate > dateTo) {
+            return false;
+          }
+        } else if (dateFrom) {
+          if (r.raceDate !== dateFrom) return false;
+        } else if (dateTo) {
+          if (r.raceDate !== dateTo) return false;
+        }
         if (season && season !== "ALL" && r.raceSeason !== season) return false;
         if (raceType && raceType !== "ALL" && String(r.raceType).toUpperCase() !== raceType.toUpperCase()) return false;
         if (category && category !== "ALL" && r.raceCategory !== category) return false;
@@ -221,7 +231,7 @@ export async function GET(request) {
     if (payload?.backendSyncing && (!payload.rows || payload.rows.length === 0)) {
       return NextResponse.json(
         {
-          error: "Master records are syncing from Google Drive / Python backend. Retrying...",
+          error: "Master records are loading. Retrying...",
           backendSyncing: true,
         },
         { status: 503 }

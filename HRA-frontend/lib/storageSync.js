@@ -8,8 +8,14 @@ let inFlightSyncPromise = null;
 let lastFetchNowAt = 0;
 let lastStorageErrKey = "";
 let lastStorageErrAt = 0;
+let heldDatesActive = false;
 const FETCH_COOLDOWN_MS = 45000;
+const HELD_FETCH_COOLDOWN_MS = 15000;
 const STORAGE_ERR_DEDUP_MS = 60000;
+
+export function setHeldDatesActive(active) {
+  heldDatesActive = Boolean(active);
+}
 
 async function logStorageSyncError(key, reason, details, userId = null) {
   const now = Date.now();
@@ -229,8 +235,10 @@ export async function syncPendingBackendToDb(userId = null, options = {}) {
       const now = Date.now();
       const forceFetch = Boolean(options?.forceFetch);
       const checkCurrentRaceOnly = Boolean(options?.checkCurrentRaceOnly);
-      const shouldRunFetch = forceFetch || lastFetchNowAt === 0 || now - lastFetchNowAt >= FETCH_COOLDOWN_MS;
+      const cooldownMs = heldDatesActive ? HELD_FETCH_COOLDOWN_MS : FETCH_COOLDOWN_MS;
+      const shouldRunFetch = forceFetch || lastFetchNowAt === 0 || now - lastFetchNowAt >= cooldownMs;
       if (shouldRunFetch) {
+        const fetchStartedAt = Date.now();
         try {
           const fetchUrl = checkCurrentRaceOnly
             ? `${pythonUrl}/api/storage/fetch-now?check_current_race=1`
@@ -244,7 +252,7 @@ export async function syncPendingBackendToDb(userId = null, options = {}) {
           if (fetchRes.ok) {
             const fetchJson = await fetchRes.json().catch(() => ({}));
             if (!fetchJson?.fast_check) {
-              lastFetchNowAt = Date.now();
+              lastFetchNowAt = fetchStartedAt;
             }
             if (fetchJson?.saved > 0 || fetchJson?.master_changed || fetchJson?.reports_changed) {
               fetchChanged = true;

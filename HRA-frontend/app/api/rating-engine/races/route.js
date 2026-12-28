@@ -12,13 +12,22 @@ import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { getCachedData, invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
 import { rateMeeting } from "@/lib/rate.js";
-import { syncPendingBackendToDb } from "@/lib/storageSync";
+import { syncPendingBackendToDb, setHeldDatesActive } from "@/lib/storageSync";
 import {
+  fetchDateReportAvailability,
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
   fetchHorseHistorySummary,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
+import { formatDisplayDate } from "@/lib/displayFormat";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function formatIsoDisplayDate(isoDate) {
+  if (!isoDate) return "";
+  return formatDisplayDate(`${String(isoDate).slice(0, 10)}T00:00:00Z`, { timeZone: "UTC" });
+}
 
 export async function GET(request) {
   let session = null;
@@ -54,7 +63,7 @@ export async function GET(request) {
     }
     if (shouldRateOpen) {
       const rateRes = await rateMeeting(null, session?.id ?? null).catch(() => null);
-      if (rateRes?.ok) {
+      if (rateRes?.ok && rateRes.racesRated > 0) {
         invalidateServerCache();
       }
     }
@@ -72,22 +81,66 @@ export async function GET(request) {
       const statusFilter = searchParams.get("status");
 
       const targetStatus = statusFilter && statusFilter !== "ALL" ? statusFilter : "OPEN";
-      const allRaces = await db.race.findMany({
-        where: statusFilter === "ALL" ? {} : { status: targetStatus },
-        select: {
-          venue: true,
-          raceDate: true,
-          raceNo: true,
-          raceType: true,
-          category: true,
-          distance: true,
-          status: true,
-        },
-        orderBy: [
-          { raceDate: "asc" },
-          { raceNo: "asc" },
-        ],
-      });
+      const [allRacesRaw, openRacesMeta] = await Promise.all([
+        db.race.findMany({
+          where: statusFilter === "ALL" ? {} : { status: targetStatus },
+          select: {
+            venue: true,
+            raceDate: true,
+            raceNo: true,
+            raceType: true,
+            category: true,
+            distance: true,
+            status: true,
+          },
+          orderBy: [
+            { raceDate: "asc" },
+            { raceNo: "asc" },
+          ],
+        }),
+        db.race.findMany({
+          where: { status: "OPEN" },
+          select: {
+            id: true,
+            raceDate: true,
+          },
+        }),
+      ]);
+
+      const pythonApiUrl = getPythonApiUrl();
+      const openDates = Array.from(
+        new Set(openRacesMeta.map((r) => r.raceDate.toISOString().slice(0, 10)))
+      ).sort();
+      const openCountByDate = new Map();
+      for (const r of openRacesMeta) {
+        const d = r.raceDate.toISOString().slice(0, 10);
+        openCountByDate.set(d, (openCountByDate.get(d) || 0) + 1);
+      }
+
+      let reportCheckFailed = false;
+      let missingReportFiles = [];
+      const heldDates = [];
+
+      if (openDates.length > 0) {
+        const availRes = await fetchDateReportAvailability(openDates, pythonApiUrl);
+        if (!availRes.ok) {
+          reportCheckFailed = true;
+        } else if (Array.isArray(availRes.missingFiles) && availRes.missingFiles.length > 0) {
+          missingReportFiles = availRes.missingFiles;
+        }
+      } else if (syncResult?.error) {
+        reportCheckFailed = true;
+      }
+
+      const hasMissingFiles = missingReportFiles.length > 0;
+      setHeldDatesActive(reportCheckFailed || hasMissingFiles);
+
+      const isHeldOpenRace = (r) => {
+        if (r.status !== "OPEN") return false;
+        return reportCheckFailed || hasMissingFiles;
+      };
+
+      const allRaces = allRacesRaw.filter((r) => !isHeldOpenRace(r));
 
       const venues = Array.from(new Set(allRaces.map((r) => r.venue))).filter(Boolean);
       const dates = Array.from(
@@ -95,19 +148,14 @@ export async function GET(request) {
       ).filter(Boolean).sort();
       const raceTypes = Array.from(new Set(allRaces.map((r) => (r.raceType === "TERMS" ? "Terms" : "Handicap")))).filter(Boolean);
 
-      const selectedDates =
-        dateFilter && dateFilter !== "ALL"
-          ? dateFilter
-              .split(",")
-              .map((s) => s.trim())
-              .filter((s) => s && s !== "ALL")
-          : [];
+      const rawDate = (dateFilter || "").trim();
+      const selectedDate =
+        rawDate && rawDate !== "ALL" && ISO_DATE_RE.test(rawDate) ? rawDate : "";
 
-      // The race list depends on the chosen date(s)
-      const racesForDate =
-        selectedDates.length > 0
-          ? allRaces.filter((r) => selectedDates.includes(r.raceDate.toISOString().slice(0, 10)))
-          : allRaces;
+      // The race list depends on the chosen date
+      const racesForDate = selectedDate
+        ? allRaces.filter((r) => r.raceDate.toISOString().slice(0, 10) === selectedDate)
+        : allRaces;
       const raceNos = Array.from(new Set(racesForDate.map((r) => r.raceNo))).sort((a, b) => a - b);
 
       const categories = Array.from(new Set(allRaces.map((r) => r.category))).filter(Boolean);
@@ -131,15 +179,11 @@ export async function GET(request) {
 
       const where = {};
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
-      if (selectedDates.length > 0) {
-        const parsedDates = selectedDates
-          .map((s) => new Date(s))
-          .filter((d) => !isNaN(d.getTime()));
-        if (parsedDates.length === 1) {
-          where.raceDate = parsedDates[0];
-        } else if (parsedDates.length > 1) {
-          where.raceDate = { in: parsedDates };
-        }
+      if (selectedDate) {
+        where.raceDate = {
+          gte: new Date(`${selectedDate}T00:00:00.000Z`),
+          lte: new Date(`${selectedDate}T23:59:59.999Z`),
+        };
       } else if (statusFilter === "ALL" && allRaces.length > 0) {
         where.raceDate = allRaces[allRaces.length - 1].raceDate;
       }
@@ -161,7 +205,7 @@ export async function GET(request) {
         where.status = targetStatus;
       }
 
-      const races = await db.race.findMany({
+      const rawRaces = await db.race.findMany({
         where,
         take: 200,
         include: {
@@ -185,8 +229,9 @@ export async function GET(request) {
         ],
       });
 
+      const races = rawRaces.filter((r) => !isHeldOpenRace(r));
+
       const getRaceExtra = await loadRaceExtrasLookup();
-      const pythonApiUrl = getPythonApiUrl();
       const horseNamesForPython = [];
       const historyRequestEntries = [];
       const seenHistoryKeys = new Set();
@@ -352,11 +397,7 @@ export async function GET(request) {
           id: race.id,
           venue: race.venue,
           raceDate: raceDateStr,
-          raceDateFormatted: race.raceDate.toLocaleDateString("en-GB", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-          }),
+          raceDateFormatted: formatDisplayDate(race.raceDate),
           season: race.season || "2026-27",
           category: race.category,
           raceNo: race.raceNo,
@@ -385,10 +426,15 @@ export async function GET(request) {
           : "Python ML Service: Master data not loaded",
       };
 
-      const pythonFailed = !evidenceRes.ok || !historyRes.ok || !modelInfoOk || !masterDataReady;
+      const pythonFailed =
+        reportCheckFailed ||
+        (races.length > 0 && (!evidenceRes.ok || !historyRes.ok || !modelInfoOk || !masterDataReady));
 
       return {
-        _skipCache: pythonFailed,
+        _skipCache: pythonFailed || hasMissingFiles,
+        heldDates,
+        missingReportFiles,
+        reportCheckFailed,
         filters: {
           venues,
           dates,

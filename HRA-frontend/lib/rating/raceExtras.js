@@ -38,23 +38,6 @@ export async function saveRaceExtras(fileId, data, client = db) {
   }
 }
 
-async function loadRaceExtras(fileId, client = db) {
-  try {
-    const row = await client.auditLog.findFirst({
-      where: {
-        action: RACE_EXTRAS_ACTION,
-        entityId: String(fileId),
-      },
-      orderBy: { at: "desc" },
-      select: { after: true },
-    });
-    return row?.after && typeof row.after === "object" ? row.after : null;
-  } catch (err) {
-    console.warn("Could not load race extras from database:", err?.message || err);
-    return null;
-  }
-}
-
 // Newest uploads take precedence when merging saved currat/weightcd/timing/placing extras.
 export async function loadRaceExtrasLookup(client = db) {
   const merged = new Map();
@@ -86,9 +69,4 @@ export async function loadRaceExtrasLookup(client = db) {
     const key = getEntryKey(raceDate, raceNo, horseName);
     return merged.get(key) ?? null;
   };
-}
-
-async function findRaceExtraEntry({ raceDate, raceNo, horseName }, client = db) {
-  const lookup = await loadRaceExtrasLookup(client);
-  return lookup({ raceDate, raceNo, horseName });
 }
