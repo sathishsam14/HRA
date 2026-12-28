@@ -79,3 +79,7 @@ export function formatMissingReportFilesText(missingLabels) {
   const joined = `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
   return `${joined} files are missing or not uploaded. Please upload the missing files.`;
 }
+
+export function getTodayIstIsoDate() {
+  return new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+}

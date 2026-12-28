@@ -20,7 +20,7 @@ import {
   fetchHorseHistorySummary,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
-import { formatDisplayDate } from "@/lib/displayFormat";
+import { formatDisplayDate, getTodayIstIsoDate } from "@/lib/displayFormat";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -140,7 +140,10 @@ export async function GET(request) {
         return reportCheckFailed || hasMissingFiles;
       };
 
-      const allRaces = allRacesRaw.filter((r) => !isHeldOpenRace(r));
+      const todayIso = getTodayIstIsoDate();
+      const allRaces = allRacesRaw.filter(
+        (r) => !isHeldOpenRace(r) && r.raceDate.toISOString().slice(0, 10) <= todayIso
+      );
 
       const venues = Array.from(new Set(allRaces.map((r) => r.venue))).filter(Boolean);
       const dates = Array.from(
@@ -151,11 +154,14 @@ export async function GET(request) {
       const rawDate = (dateFilter || "").trim();
       const selectedDate =
         rawDate && rawDate !== "ALL" && ISO_DATE_RE.test(rawDate) ? rawDate : "";
+      const isFutureDateRequested = Boolean(selectedDate && selectedDate > todayIso);
 
       // The race list depends on the chosen date
-      const racesForDate = selectedDate
-        ? allRaces.filter((r) => r.raceDate.toISOString().slice(0, 10) === selectedDate)
-        : allRaces;
+      const racesForDate = isFutureDateRequested
+        ? []
+        : selectedDate
+          ? allRaces.filter((r) => r.raceDate.toISOString().slice(0, 10) === selectedDate)
+          : allRaces;
       const raceNos = Array.from(new Set(racesForDate.map((r) => r.raceNo))).sort((a, b) => a - b);
 
       const categories = Array.from(new Set(allRaces.map((r) => r.category))).filter(Boolean);
@@ -177,9 +183,15 @@ export async function GET(request) {
       };
       const distances = Array.from(new Set(allRaces.map((r) => r.distance))).filter(Boolean).sort((a, b) => a - b);
 
-      const where = {};
+      const where = {
+        raceDate: {
+          lte: new Date(`${todayIso}T23:59:59.999Z`),
+        },
+      };
       if (venueFilter && venueFilter !== "ALL") where.venue = venueFilter;
-      if (selectedDate) {
+      if (isFutureDateRequested) {
+        where.id = -1;
+      } else if (selectedDate) {
         where.raceDate = {
           gte: new Date(`${selectedDate}T00:00:00.000Z`),
           lte: new Date(`${selectedDate}T23:59:59.999Z`),

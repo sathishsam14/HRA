@@ -83,7 +83,7 @@ export default function TablePagination({
                 paginationScrollRef.current.scrollLeft += e.deltaY;
               }
             }}
-            className="flex items-center gap-1 overflow-x-auto w-[168px] sm:w-[260px] md:w-[320px] py-1 px-1 scroll-smooth flex-shrink-0"
+            className="flex items-center gap-1 overflow-x-auto max-w-[168px] sm:max-w-[260px] md:max-w-[320px] py-1 px-1 scroll-smooth flex-shrink-0"
             style={{ scrollbarWidth: "thin", scrollbarColor: "#CBD5E1 transparent" }}
           >
             {Array.from({ length: safeTotalPages }, (_, i) => i + 1).map((pageNo) => (

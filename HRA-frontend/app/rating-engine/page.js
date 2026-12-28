@@ -17,6 +17,7 @@ import {
   formatDisplayDate,
   getOrdinal,
   formatMissingReportFilesText,
+  getTodayIstIsoDate,
 } from "@/lib/displayFormat";
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, ROLES } from "@/lib/permissions";
@@ -464,6 +465,14 @@ function RatingEngineContent() {
   const totalMatchingDates = useMemo(() => {
     return new Set(currentHorses.map((h) => h.raceDate)).size;
   }, [currentHorses]);
+
+  const todayIsoDate = getTodayIstIsoDate();
+  const isDatePickerDisabled =
+    loading ||
+    Boolean(error) ||
+    missingReportFiles.length > 0 ||
+    reportCheckFailed ||
+    (!dateFilter && currentHorses.length === 0);
 
   // Dynamic export URL matching exact active filters and displayed races
   const exportHref = useMemo(() => {
@@ -991,13 +1000,17 @@ function RatingEngineContent() {
                 type="date"
                 aria-label="RACE DATE"
                 value={dateFilter}
+                max={todayIsoDate}
+                disabled={isDatePickerDisabled}
                 onChange={(e) => {
-                  setDateFilter(e.target.value);
+                  const val = e.target.value;
+                  if (val && val > todayIsoDate) return;
+                  setDateFilter(val);
                   setRaceNoFilter("ALL");
                   setSelectedRaceId("ALL");
                   setSelectedHorseId(null);
                 }}
-                className="w-full xl:w-auto h-11 xl:h-9 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                className="w-full xl:w-auto h-11 xl:h-9 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               />
             </div>
 

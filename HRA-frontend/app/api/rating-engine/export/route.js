@@ -14,6 +14,7 @@ import {
   createStyledExcelWorkbook,
   excelDownloadResponse,
 } from "@/lib/excelExport";
+import { getTodayIstIsoDate } from "@/lib/displayFormat";
 import { logServerError } from "@/lib/serverLogger";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -35,7 +36,12 @@ export async function GET(request) {
     const distanceFilter = searchParams.get("distance");
     const statusFilter = searchParams.get("status");
 
-    const where = {};
+    const todayIso = getTodayIstIsoDate();
+    const where = {
+      raceDate: {
+        lte: new Date(`${todayIso}T23:59:59.999Z`),
+      },
+    };
     if (raceIdParam && raceIdParam !== "ALL") {
       const parsedId = parseInt(raceIdParam, 10);
       if (!isNaN(parsedId)) {
@@ -54,6 +60,12 @@ export async function GET(request) {
       const rawDate = (dateFilter || "").trim();
       const selectedDate =
         rawDate && rawDate !== "ALL" && ISO_DATE_RE.test(rawDate) ? rawDate : "";
+      if (selectedDate && selectedDate > todayIso) {
+        return NextResponse.json(
+          { error: "Future dates cannot be selected." },
+          { status: 400 }
+        );
+      }
       if (selectedDate) {
         where.raceDate = {
           gte: new Date(`${selectedDate}T00:00:00.000Z`),

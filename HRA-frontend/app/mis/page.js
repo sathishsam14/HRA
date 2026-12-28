@@ -12,6 +12,7 @@ import {
   getSignedChangeClass,
   formatSignedChange,
   getOrdinal,
+  getTodayIstIsoDate,
 } from "@/lib/displayFormat";
 import {
   Search,
@@ -288,9 +289,20 @@ function MisContent() {
     };
   }, [fetchMisData]);
 
+  const todayIsoDate = getTodayIstIsoDate();
+  const hasActiveDateFilter = Boolean(
+    filterDateFrom || filterDateTo || appliedFilters.dateFrom || appliedFilters.dateTo
+  );
+  const isDatePickerDisabled =
+    loading || Boolean(syncError) || (!hasActiveDateFilter && rows.length === 0);
+
   // Handle Search submit
   const handleSearch = (e) => {
     e?.preventDefault();
+    if ((filterDateFrom && filterDateFrom > todayIsoDate) || (filterDateTo && filterDateTo > todayIsoDate)) {
+      setDateError("Future dates cannot be selected.");
+      return;
+    }
     if (filterDateFrom && filterDateTo && filterDateFrom > filterDateTo) {
       setDateError("From date cannot be later than To date.");
       return;
@@ -440,11 +452,18 @@ function MisContent() {
                 type="date"
                 aria-label="From Date"
                 value={filterDateFrom}
+                max={todayIsoDate}
+                disabled={isDatePickerDisabled}
                 onChange={(e) => {
-                  setFilterDateFrom(e.target.value);
+                  const val = e.target.value;
+                  if (val && val > todayIsoDate) {
+                    setDateError("Future dates cannot be selected.");
+                    return;
+                  }
+                  setFilterDateFrom(val);
                   if (dateError) setDateError("");
                 }}
-                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               />
             </div>
 
@@ -457,11 +476,18 @@ function MisContent() {
                 type="date"
                 aria-label="To Date"
                 value={filterDateTo}
+                max={todayIsoDate}
+                disabled={isDatePickerDisabled}
                 onChange={(e) => {
-                  setFilterDateTo(e.target.value);
+                  const val = e.target.value;
+                  if (val && val > todayIsoDate) {
+                    setDateError("Future dates cannot be selected.");
+                    return;
+                  }
+                  setFilterDateTo(val);
                   if (dateError) setDateError("");
                 }}
-                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               />
             </div>
 
