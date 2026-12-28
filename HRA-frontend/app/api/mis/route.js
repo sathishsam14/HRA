@@ -16,7 +16,7 @@ import {
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
-import { formatDisplayDate } from "@/lib/displayFormat";
+import { formatDisplayDate, getTodayIstIsoDate } from "@/lib/displayFormat";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -31,6 +31,14 @@ export async function GET(request) {
     const rawDateTo = (searchParams.get("dateTo") || "").trim();
     const dateFrom = ISO_DATE_RE.test(rawDateFrom) ? rawDateFrom : "";
     const dateTo = ISO_DATE_RE.test(rawDateTo) ? rawDateTo : "";
+    const todayIso = getTodayIstIsoDate();
+
+    if ((dateFrom && dateFrom > todayIso) || (dateTo && dateTo > todayIso)) {
+      return NextResponse.json(
+        { error: "Future dates cannot be selected." },
+        { status: 400 }
+      );
+    }
 
     if (dateFrom && dateTo && dateFrom > dateTo) {
       return NextResponse.json(
@@ -50,7 +58,7 @@ export async function GET(request) {
     const masterVersion = masterRes?.ok
       ? `${masterRes.data?.data_version ?? "v"}_${masterRes.data?.totalCount ?? 0}`
       : "err";
-    const cacheKey = `${searchParams.toString() || "default"}::mv_${masterVersion}`;
+    const cacheKey = `${searchParams.toString() || "default"}::mv_${masterVersion}::d_${todayIso}`;
 
     const payload = await getCachedData("mis_report", cacheKey, async () => {
       const venue = searchParams.get("venue");
@@ -186,6 +194,7 @@ export async function GET(request) {
 
       const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
       const filtered = combinedRows.filter((r) => {
+        if (r.raceDate && r.raceDate !== "—" && r.raceDate > todayIso) return false;
         if (venue && venue !== "ALL" && r.venue !== venue) return false;
         if (dateFrom && dateTo) {
           if (!r.raceDate || r.raceDate === "—" || r.raceDate < dateFrom || r.raceDate > dateTo) {
