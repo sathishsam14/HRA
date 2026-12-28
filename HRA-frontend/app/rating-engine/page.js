@@ -16,7 +16,7 @@ import {
   formatSignedChange,
   formatDisplayDate,
   getOrdinal,
-  formatMissingReportsText,
+  formatMissingReportFilesText,
 } from "@/lib/displayFormat";
 import { useAuth } from "@/lib/AuthContext";
 import { canPerform, ROLES } from "@/lib/permissions";
@@ -108,7 +108,7 @@ function RatingEngineContent() {
     }
   );
   const [races, setRaces] = useState(initialRatingCached?.races || []);
-  const [heldDates, setHeldDates] = useState(initialRatingCached?.heldDates || []);
+  const [missingReportFiles, setMissingReportFiles] = useState(initialRatingCached?.missingReportFiles || []);
   const [reportCheckFailed, setReportCheckFailed] = useState(Boolean(initialRatingCached?.reportCheckFailed));
   const [selectedRaceId, setSelectedRaceId] = useState(() => {
     if (initialRatingCached?.races?.length > 0) return "ALL";
@@ -211,7 +211,7 @@ function RatingEngineContent() {
         }
       );
       setRaces(data.races || []);
-      setHeldDates(Array.isArray(data.heldDates) ? data.heldDates : []);
+      setMissingReportFiles(Array.isArray(data.missingReportFiles) ? data.missingReportFiles : []);
       setReportCheckFailed(Boolean(data.reportCheckFailed));
       if (data.patternInfo) {
         setPatternInfo(data.patternInfo);
@@ -301,18 +301,18 @@ function RatingEngineContent() {
           return;
         }
         slowRetryStepRef.current = 0;
-        const nextHeld = Array.isArray(data.heldDates) ? data.heldDates : [];
+        const nextMissingFiles = Array.isArray(data.missingReportFiles) ? data.missingReportFiles : [];
         const nextCheckFailed = Boolean(data.reportCheckFailed);
-        if (Array.isArray(data.races) && data.races.length > 0 && nextHeld.length === 0 && !nextCheckFailed) {
+        if (Array.isArray(data.races) && data.races.length > 0 && nextMissingFiles.length === 0 && !nextCheckFailed) {
           const ts = setCachedEntry(cacheKey, data);
           setLastUpdatedAt(ts);
         } else {
           clearClientRatingCache();
         }
         const hasHoldUpdate =
-          nextHeld.length > 0 ||
+          nextMissingFiles.length > 0 ||
           nextCheckFailed ||
-          heldDates.length > 0 ||
+          missingReportFiles.length > 0 ||
           reportCheckFailed;
         if (!silent || (Array.isArray(data.races) && data.races.length > 0) || hasHoldUpdate) {
           applyPayload(data);
@@ -375,9 +375,9 @@ function RatingEngineContent() {
     loadRaces();
   }, [venueFilter, dateFilter, raceTypeFilter, raceNoFilter, categoryFilter, distanceFilter]);
 
-  // Silent background check while no ready races are shown OR held dates / failed check need 15s polling
+  // Silent background check while no ready races are shown OR missing report files / failed check need 15s polling
   useEffect(() => {
-    if (error || (races.length > 0 && heldDates.length === 0 && !reportCheckFailed)) return;
+    if (error || (races.length > 0 && missingReportFiles.length === 0 && !reportCheckFailed)) return;
 
     const POLL_INTERVAL_MS = 15000;
     const runSilentCheck = () => {
@@ -405,7 +405,7 @@ function RatingEngineContent() {
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [error, races.length, heldDates.length, reportCheckFailed]);
+  }, [error, races.length, missingReportFiles.length, reportCheckFailed]);
 
   // Selected race object
   const currentRace = useMemo(() => {
@@ -1175,26 +1175,6 @@ function RatingEngineContent() {
           </div>
         </div>
 
-        {!loading && !error && races.length > 0 && heldDates.length > 0 && (
-          <div className="mx-4 sm:mx-6 mt-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-semibold">
-                  Ratings are on hold. Upload the missing daily reports to start auto-rating:
-                </p>
-                <ul className="space-y-0.5 font-medium">
-                  {heldDates.map((h) => (
-                    <li key={h.raceDate}>
-                      • {h.raceDateFormatted || formatDisplayDate(h.raceDate)}: {formatMissingReportsText(h.missingReports)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-        )}
-
         <div className="relative z-0">
           <TableProgressBar active={loading || refreshing} />
           <div
@@ -1260,7 +1240,7 @@ function RatingEngineContent() {
                 ) : error || currentHorses.length === 0 ? (
                   <TableEmptyRows
                     colSpan={canOverride ? 14 : 13}
-                    rows={races.length === 0 && heldDates.length > 0 ? 4 : 3}
+                    rows={3}
                   />
                 ) : (
                 paginatedHorses.map((h) => {
@@ -1421,23 +1401,15 @@ function RatingEngineContent() {
                   Waiting for backend report verification. Updates automatically.
                 </p>
               </div>
-            ) : races.length === 0 && heldDates.length > 0 ? (
-              <div className="inline-block max-w-2xl text-left px-4 py-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <div className="space-y-1 text-xs">
-                    <p className="text-sm font-semibold text-amber-950">
-                      Ratings are on hold. Upload the missing daily reports to start auto-rating:
-                    </p>
-                    <ul className="space-y-0.5 font-medium">
-                      {heldDates.map((h) => (
-                        <li key={h.raceDate}>
-                          • {h.raceDateFormatted || formatDisplayDate(h.raceDate)}: {formatMissingReportsText(h.missingReports)}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
+            ) : races.length === 0 && missingReportFiles.length > 0 ? (
+              <div className="inline-flex flex-col items-center gap-2 text-amber-900">
+                <AlertTriangle className="w-5 h-5 text-amber-600" />
+                <p className="text-sm font-semibold">
+                  {formatMissingReportFilesText(missingReportFiles)}
+                </p>
+                <p className="text-xs text-slate-500">
+                  Auto-rating will start once all four report files are uploaded.
+                </p>
               </div>
             ) : (
               <>

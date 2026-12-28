@@ -18,7 +18,6 @@ import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
   fetchHorseHistorySummary,
-  getMissingReportLabels,
 } from "@/lib/rating/pythonData";
 import { logServerError } from "@/lib/serverLogger";
 import { formatDisplayDate } from "@/lib/displayFormat";
@@ -119,38 +118,26 @@ export async function GET(request) {
       }
 
       let reportCheckFailed = false;
-      const heldDateSet = new Set();
-      let heldDates = [];
+      let missingReportFiles = [];
+      const heldDates = [];
 
       if (openDates.length > 0) {
         const availRes = await fetchDateReportAvailability(openDates, pythonApiUrl);
         if (!availRes.ok) {
           reportCheckFailed = true;
-        } else {
-          for (const d of openDates) {
-            const missingReports = getMissingReportLabels(availRes.dateReports[d]);
-            if (missingReports.length > 0) {
-              heldDateSet.add(d);
-              heldDates.push({
-                raceDate: d,
-                formattedDate: formatIsoDisplayDate(d),
-                raceDateFormatted: formatIsoDisplayDate(d),
-                missingReports,
-                openRacesCount: openCountByDate.get(d) || 0,
-              });
-            }
-          }
+        } else if (Array.isArray(availRes.missingFiles) && availRes.missingFiles.length > 0) {
+          missingReportFiles = availRes.missingFiles;
         }
       } else if (syncResult?.error) {
         reportCheckFailed = true;
       }
 
-      setHeldDatesActive(reportCheckFailed || heldDates.length > 0);
+      const hasMissingFiles = missingReportFiles.length > 0;
+      setHeldDatesActive(reportCheckFailed || hasMissingFiles);
 
       const isHeldOpenRace = (r) => {
         if (r.status !== "OPEN") return false;
-        if (reportCheckFailed) return true;
-        return heldDateSet.has(r.raceDate.toISOString().slice(0, 10));
+        return reportCheckFailed || hasMissingFiles;
       };
 
       const allRaces = allRacesRaw.filter((r) => !isHeldOpenRace(r));
@@ -444,8 +431,9 @@ export async function GET(request) {
         (races.length > 0 && (!evidenceRes.ok || !historyRes.ok || !modelInfoOk || !masterDataReady));
 
       return {
-        _skipCache: pythonFailed || heldDates.length > 0,
+        _skipCache: pythonFailed || hasMissingFiles,
         heldDates,
+        missingReportFiles,
         reportCheckFailed,
         filters: {
           venues,

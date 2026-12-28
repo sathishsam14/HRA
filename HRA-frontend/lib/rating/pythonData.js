@@ -1,8 +1,8 @@
 import { getPythonApiUrl, getPythonHeaders } from "../pythonApi.js";
-import { REPORT_SOURCES, formatMissingReportsText } from "../displayFormat.js";
+import { REPORT_SOURCES, formatMissingReportsText, formatMissingReportFilesText } from "../displayFormat.js";
 
 export const REQUIRED_REPORT_SOURCES = REPORT_SOURCES;
-export { formatMissingReportsText };
+export { formatMissingReportsText, formatMissingReportFilesText };
 
 export function getMissingReportLabels(dateAvailability) {
   if (!dateAvailability || typeof dateAvailability !== "object") {
@@ -47,9 +47,12 @@ export async function fetchDateReportAvailability(raceDates = [], pythonApiUrl =
         missingByDate.set(d, missing);
       }
     }
-    return { ok: true, dateReports: data.date_reports, missingByDate };
+    const missingFiles = Array.isArray(data.missing_report_files)
+      ? data.missing_report_files.filter(Boolean)
+      : [];
+    return { ok: true, dateReports: data.date_reports, missingByDate, missingFiles };
   } catch {
-    return { ok: false, dateReports: {}, missingByDate };
+    return { ok: false, dateReports: {}, missingByDate, missingFiles: [] };
   }
 }
 

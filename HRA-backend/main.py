@@ -51,9 +51,11 @@ from ingestion import (
     _staged_reports_dir,
     ack_pending_db_sync,
     append_day_reports_to_master,
+    archive_ready_race_files,
     extract_report_structure,
     finalize_day_reports_in_master,
     get_date_report_availability,
+    get_missing_meeting_report_files,
     get_missing_reports_by_date,
     get_pending_db_sync,
     get_storage_status_snapshot,
@@ -1035,36 +1037,41 @@ def append_day_reports(payload: AppendDayReportsPayload):
             _run_storage_fetch(trigger_rebuild=False)
         except Exception as fetch_exc:
             log_warn("REPORTS", f"Pre-append storage fetch warning: {fetch_exc}")
-        missing_by_date = get_missing_reports_by_date(sorted(unique_dates))
+        missing_files = get_missing_meeting_report_files(sorted(unique_dates))
+        if missing_files:
+            warn_msg = f"Skipped master report merge; missing report file(s): {', '.join(missing_files)}"
+            log_warn("REPORTS", warn_msg)
+            return {
+                "success": True,
+                "race_dates": sorted(unique_dates),
+                "skipped_dates": sorted(unique_dates),
+                "missing_report_files": missing_files,
+                "missing_by_date": {rd: missing_files for rd in sorted(unique_dates)},
+                "modified": False,
+                "warnings": [warn_msg],
+                "results": [],
+            }
+
         all_results = []
         all_warnings: List[str] = []
         modified_any = False
         for rd in sorted(unique_dates):
-            if rd in missing_by_date:
-                miss_labels = missing_by_date[rd]
-                warn_msg = f"Skipped master report merge for {rd}; missing: {', '.join(miss_labels)}"
-                log_warn("REPORTS", warn_msg)
-                all_warnings.append(warn_msg)
-                all_results.append({
-                    "race_date": rd,
-                    "skipped": True,
-                    "missing_reports": miss_labels,
-                    "modified": False,
-                })
-                continue
             res = append_day_reports_to_master(
                 rd,
                 on_reports_updated=_on_storage_reports_updated,
+                append_missing_no_report=True,
             )
             if res.get("modified"):
                 modified_any = True
             all_warnings.extend(res.get("warnings") or [])
             all_results.append(res)
+        archive_ready_race_files()
         return {
             "success": True,
             "race_dates": sorted(unique_dates),
-            "skipped_dates": sorted(missing_by_date.keys()),
-            "missing_by_date": missing_by_date,
+            "skipped_dates": [],
+            "missing_report_files": [],
+            "missing_by_date": {},
             "modified": modified_any,
             "warnings": list(dict.fromkeys(all_warnings)),
             "results": all_results,
@@ -1474,7 +1481,13 @@ def get_report_evidence(payload: ReportEvidenceRequest):
             })
 
     date_reports = get_date_report_availability(payload.race_dates)
-    return {"success": True, "evidence": rows, "date_reports": date_reports}
+    missing_report_files = get_missing_meeting_report_files(payload.race_dates)
+    return {
+        "success": True,
+        "evidence": rows,
+        "date_reports": date_reports,
+        "missing_report_files": missing_report_files,
+    }
 
 
 @app.get("/health")

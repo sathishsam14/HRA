@@ -77,18 +77,21 @@ export async function rateMeeting(tx = null, userId = null) {
     };
   }
 
-  const heldDates = allRaceDates.filter((d) => availCheck.missingByDate.has(d));
-  const readyRaces = openRaces.filter((r) => {
-    const d = r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null;
-    return d && !availCheck.missingByDate.has(d);
-  });
-  const raceDates = Array.from(
-    new Set(
-      readyRaces
-        .map((r) => (r.raceDate ? r.raceDate.toISOString().slice(0, 10) : null))
-        .filter(Boolean)
-    )
-  ).sort();
+  const missingFiles = Array.isArray(availCheck.missingFiles) ? availCheck.missingFiles : [];
+  if (missingFiles.length > 0) {
+    return {
+      ok: true,
+      racesRated: 0,
+      entriesRated: 0,
+      results: [],
+      heldDates: allRaceDates,
+      missingFiles,
+      reportCheckFailed: false,
+    };
+  }
+
+  const readyRaces = openRaces;
+  const raceDates = allRaceDates;
 
   if (readyRaces.length === 0) {
     return {
@@ -96,7 +99,7 @@ export async function rateMeeting(tx = null, userId = null) {
       racesRated: 0,
       entriesRated: 0,
       results: [],
-      heldDates,
+      heldDates: [],
       reportCheckFailed: false,
     };
   }
@@ -154,6 +157,7 @@ export async function rateMeeting(tx = null, userId = null) {
   }
 
   if (raceDates.length > 0) {
+    let appendBlocked = false;
     try {
       const appendRes = await fetch(`${pythonApiUrl}/api/append-day-reports`, {
         method: "POST",
@@ -162,7 +166,19 @@ export async function rateMeeting(tx = null, userId = null) {
       });
       if (appendRes.ok) {
         const appendData = await appendRes.json().catch(() => ({}));
+        if (Array.isArray(appendData?.missing_report_files) && appendData.missing_report_files.length > 0) {
+          return {
+            ok: true,
+            racesRated: 0,
+            entriesRated: 0,
+            results: [],
+            heldDates: raceDates,
+            missingFiles: appendData.missing_report_files,
+            reportCheckFailed: false,
+          };
+        }
         if (appendData?.success === false) {
+          appendBlocked = true;
           const safeErr = sanitizeAuditErrorMessage(appendData.detail || appendData.message || "Pre-rating report append failed");
           await safeWriteAuditLog({
             userId: typeof userId === "number" ? userId : null,
@@ -176,6 +192,7 @@ export async function rateMeeting(tx = null, userId = null) {
           console.warn("[RATE] Pre-rating report append warnings:", appendData.warnings);
         }
       } else {
+        appendBlocked = true;
         console.warn(`[RATE] Python backend /api/append-day-reports returned status: ${appendRes.status}`);
         const safeErr = `Pre-rating report append returned HTTP ${appendRes.status}`;
         await safeWriteAuditLog({
@@ -188,6 +205,7 @@ export async function rateMeeting(tx = null, userId = null) {
         });
       }
     } catch (appendErr) {
+      appendBlocked = true;
       console.warn(`[RATE] Could not reach /api/append-day-reports at ${pythonApiUrl}:`, appendErr.message);
       const safeErr = sanitizeAuditErrorMessage(appendErr);
       await safeWriteAuditLog({
@@ -198,6 +216,17 @@ export async function rateMeeting(tx = null, userId = null) {
         reason: safeErr,
         after: { scope: "Master append failure", raceDates, message: safeErr },
       });
+    }
+    if (appendBlocked) {
+      return {
+        ok: false,
+        racesRated: 0,
+        entriesRated: 0,
+        results: [],
+        heldDates: [],
+        reportCheckFailed: true,
+        error: "Failed to merge daily reports into master before rating",
+      };
     }
   }
 
@@ -248,7 +277,7 @@ export async function rateMeeting(tx = null, userId = null) {
       racesRated: 0,
       entriesRated: 0,
       results: [],
-      heldDates,
+      heldDates: [],
       reportCheckFailed: false,
       error: "Python /api/predict-meeting did not return predictions",
     };
@@ -298,7 +327,7 @@ export async function rateMeeting(tx = null, userId = null) {
     racesRated: readyRaces.length,
     entriesRated: ratings.length,
     results: ratings,
-    heldDates,
+    heldDates: [],
     reportCheckFailed: false,
   };
 }

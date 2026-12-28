@@ -102,10 +102,8 @@ export async function GET(request) {
           skipDashboardCache = true;
           setHeldDatesActive(true);
         } else {
-          readyOpenRaces = allOpenRaces.filter(
-            (r) => !availRes.missingByDate.has(r.raceDate.toISOString().slice(0, 10))
-          );
-          const hasHeld = availRes.missingByDate.size > 0;
+          const hasHeld = Array.isArray(availRes.missingFiles) && availRes.missingFiles.length > 0;
+          readyOpenRaces = hasHeld ? [] : allOpenRaces;
           skipDashboardCache = hasHeld;
           setHeldDatesActive(hasHeld);
         }

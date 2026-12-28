@@ -8,7 +8,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { applyOverride } from "@/lib/rate.js";
 import { invalidateServerCache } from "@/lib/serverCache.js";
 import { getPythonApiUrl, getPythonHeaders } from "@/lib/pythonApi";
-import { fetchDateReportAvailability, formatMissingReportsText } from "@/lib/rating/pythonData";
+import { fetchDateReportAvailability, formatMissingReportFilesText } from "@/lib/rating/pythonData";
 import { loadRaceExtrasLookup } from "@/lib/rating/raceExtras";
 import { resetStorageFetchCooldown } from "@/lib/storageSync";
 import { safeWriteAuditLog, sanitizeAuditErrorMessage, AUDIT_ACTIONS } from "@/lib/auditLog";
@@ -68,18 +68,26 @@ export async function POST(request) {
       );
     }
 
-    const raceIsoDateForHold = race.raceDate.toISOString().slice(0, 10);
-    const availRes = await fetchDateReportAvailability([raceIsoDateForHold]);
+    const openRacesForHold = await db.race.findMany({
+      where: { status: "OPEN" },
+      select: { raceDate: true },
+    });
+    const openDatesForHold = Array.from(
+      new Set([
+        race.raceDate.toISOString().slice(0, 10),
+        ...openRacesForHold.map((r) => r.raceDate.toISOString().slice(0, 10)),
+      ])
+    ).sort();
+    const availRes = await fetchDateReportAvailability(openDatesForHold);
     if (!availRes.ok) {
       return NextResponse.json(
         { error: "Cannot verify daily reports for this race date; race confirmation is on hold" },
         { status: 400 }
       );
     }
-    const missingReportsForHold = availRes.missingByDate.get(raceIsoDateForHold);
-    if (missingReportsForHold && missingReportsForHold.length > 0) {
+    if (Array.isArray(availRes.missingFiles) && availRes.missingFiles.length > 0) {
       return NextResponse.json(
-        { error: `Ratings are on hold for ${raceIsoDateForHold}: ${formatMissingReportsText(missingReportsForHold)}` },
+        { error: formatMissingReportFilesText(availRes.missingFiles) },
         { status: 400 }
       );
     }

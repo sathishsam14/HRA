@@ -114,12 +114,8 @@ export async function GET(request) {
     let races = rawRaces;
     if (openExportDates.length > 0) {
       const availRes = await fetchDateReportAvailability(openExportDates, getPythonApiUrl());
-      if (!availRes.ok) {
+      if (!availRes.ok || (Array.isArray(availRes.missingFiles) && availRes.missingFiles.length > 0)) {
         races = rawRaces.filter((r) => r.status !== "OPEN");
-      } else if (availRes.missingByDate.size > 0) {
-        races = rawRaces.filter(
-          (r) => r.status !== "OPEN" || !availRes.missingByDate.has(r.raceDate.toISOString().slice(0, 10))
-        );
       }
     }
 

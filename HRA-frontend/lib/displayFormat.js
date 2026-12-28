@@ -69,3 +69,13 @@ export function formatMissingReportsText(missingLabels) {
   if (list.length === 1) return `${list[0]} report is missing`;
   return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} reports are missing`;
 }
+
+export function formatMissingReportFilesText(missingLabels) {
+  const list = Array.isArray(missingLabels) ? missingLabels.filter(Boolean) : [];
+  if (list.length === 0) return "";
+  if (list.length === 1) {
+    return `${list[0]} file is missing or not uploaded. Please upload the ${list[0].toLowerCase()} file.`;
+  }
+  const joined = `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+  return `${joined} files are missing or not uploaded. Please upload the missing files.`;
+}
