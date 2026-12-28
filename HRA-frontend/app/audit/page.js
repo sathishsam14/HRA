@@ -6,15 +6,16 @@ import AppShell from "@/components/AppShell";
 import PageTitle from "@/components/PageTitle";
 import StepTile from "@/components/StepTile";
 import { useAuth } from "@/lib/AuthContext";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
+import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
+import { formatDisplayDate } from "@/lib/displayFormat";
+import { formatIST } from "@/lib/auditLog";
 import {
   Lock,
   Search,
   RotateCcw,
-  ChevronLeft,
-  ChevronRight,
   CheckCircle2,
   AlertTriangle,
   Loader2,
@@ -42,42 +43,8 @@ const ADMIN_ERROR_ACTION_OPTIONS = [
   { value: "ERROR", label: "Error" },
 ];
 
-function formatDateTime(isoStr) {
-  if (!isoStr) return "—";
-  try {
-    const d = new Date(isoStr);
-    if (isNaN(d.getTime())) return isoStr;
-    return (
-      new Intl.DateTimeFormat("en-IN", {
-        timeZone: "Asia/Kolkata",
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: true,
-      }).format(d) + " IST"
-    );
-  } catch {
-    return isoStr;
-  }
-}
-
 function formatDateOnly(isoStr) {
-  if (!isoStr) return "—";
-  try {
-    const d = new Date(isoStr);
-    if (isNaN(d.getTime())) return isoStr;
-    return new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    }).format(d);
-  } catch {
-    return isoStr;
-  }
+  return formatDisplayDate(isoStr, { fallback: "—", timeZone: "Asia/Kolkata" });
 }
 
 function formatDetailKey(key) {
@@ -160,14 +127,14 @@ function AuditContent() {
 
   // Pagination state (server-side)
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
+  const [rowsPerPage, setRowsPerPage] = useState(25);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
   // Data rows and loading state (hydrated from user-scoped shared SWR cache when returning)
   const defaultParams = isAdmin
-    ? "tab=all&page=1&pageSize=10"
-    : "tab=overrides&page=1&pageSize=10";
+    ? "tab=all&page=1&pageSize=25"
+    : "tab=overrides&page=1&pageSize=25";
   const defaultAuditKey = buildUserCacheKey(user, "audit", defaultParams);
   const initialAuditCached = getCachedEntry(defaultAuditKey);
   const [entries, setEntries] = useState(initialAuditCached?.data?.rows || []);
@@ -189,7 +156,7 @@ function AuditContent() {
 
       if (includePagination) {
         params.set("page", String(currentPage));
-        params.set("pageSize", String(pageSize));
+        params.set("pageSize", String(rowsPerPage));
       }
 
       if (isAdmin && filtersObj.action && filtersObj.action !== "ALL") {
@@ -217,7 +184,7 @@ function AuditContent() {
 
       return params;
     },
-    [isAdmin, effectiveTab, currentPage, pageSize]
+    [isAdmin, effectiveTab, currentPage, rowsPerPage]
   );
 
   // Fetch Audit Log entries from /api/audit
@@ -734,11 +701,7 @@ function AuditContent() {
                     {loading ? (
                       <TableLoadingRows colSpan={6} rows={3} />
                     ) : entries.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-12 text-center text-xs text-slate-400">
-                          No audit records match the selected filters.
-                        </td>
-                      </tr>
+                      <TableEmptyRows colSpan={6} rows={3} />
                     ) : (
                       entries.map((item) => {
                         const isSelected = selectedEntry?.id === item.id;
@@ -756,7 +719,7 @@ function AuditContent() {
                                 isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                               }`}
                             >
-                              {item.atIst || formatDateTime(item.timestamp)}
+                              {item.atIst || formatIST(item.timestamp)}
                             </td>
 
                             <td className="px-4 py-3 text-xs whitespace-nowrap">
@@ -848,11 +811,7 @@ function AuditContent() {
                     {loading ? (
                       <TableLoadingRows colSpan={10} rows={3} />
                     ) : entries.length === 0 ? (
-                      <tr>
-                        <td colSpan={10} className="px-4 py-12 text-center text-xs text-slate-400">
-                          No override records match the selected filters.
-                        </td>
-                      </tr>
+                      <TableEmptyRows colSpan={10} rows={3} />
                     ) : (
                       entries.map((item) => {
                         const isSelected = selectedEntry?.id === item.id;
@@ -879,7 +838,7 @@ function AuditContent() {
                                 isSelected ? "bg-[#EFF6FF]" : "bg-white group-hover:bg-[#F8FAFC]"
                               }`}
                             >
-                              {item.atIst || formatDateTime(item.timestamp)}
+                              {item.atIst || formatIST(item.timestamp)}
                             </td>
 
                             <td className="px-4 py-3 text-xs font-semibold text-slate-900 whitespace-nowrap">
@@ -944,34 +903,31 @@ function AuditContent() {
               )}
             </div>
             {loading && <TableLoadingOverlay message="Loading audit records..." />}
+            {!loading && entries.length === 0 && (
+              <TableEmptyOverlay>
+                <p className="text-xs text-slate-400">
+                  {!isOverridesMode && isAdmin
+                    ? "No audit records match the selected filters."
+                    : "No override records match the selected filters."}
+                </p>
+              </TableEmptyOverlay>
+            )}
           </div>
 
-          {/* Pagination bar */}
-          {totalPages > 1 && (
-            <div className="px-4 sm:px-6 py-3.5 bg-slate-50 border-t border-[#EEF2F6] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <div>
-                Page {currentPage} of {totalPages} ({totalCount} records)
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage <= 1}
-                  className="min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4 text-slate-600" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage >= totalPages}
-                  className="min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1.5 rounded border border-[#CBD5E1] bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4 text-slate-600" />
-                </button>
-              </div>
-            </div>
-          )}
+          {/* Server-side Pagination Bar */}
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            rowsPerPage={rowsPerPage}
+            totalCount={totalCount}
+            visibleCount={entries.length}
+            loading={loading}
+            onPageChange={setCurrentPage}
+            onRowsPerPageChange={(nextRows) => {
+              setRowsPerPage(nextRows);
+              setCurrentPage(1);
+            }}
+          />
         </div>
       </div>
 
@@ -1083,7 +1039,7 @@ function AuditContent() {
                     Date and time
                   </span>
                   <span className="text-xs font-bold text-slate-900 mt-1 block truncate tabular-nums">
-                    {selectedEntry.atIst || formatDateTime(selectedEntry.timestamp)}
+                    {selectedEntry.atIst || formatIST(selectedEntry.timestamp)}
                   </span>
                   <span className="text-[11px] text-emerald-600 mt-0.5 font-medium flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" /> Timestamp verified
@@ -1159,7 +1115,7 @@ function AuditContent() {
                 Date and time (IST)
               </span>
               <span className="text-xs font-bold text-slate-900 mt-1 block tabular-nums">
-                {selectedEntry.atIst || formatDateTime(selectedEntry.timestamp)}
+                {selectedEntry.atIst || formatIST(selectedEntry.timestamp)}
               </span>
             </div>
 

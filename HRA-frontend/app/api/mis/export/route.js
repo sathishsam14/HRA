@@ -2,7 +2,6 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import { NextResponse } from "next/server";
-import ExcelJS from "exceljs";
 import db from "@/lib/db";
 import { getSession, requireRole } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -11,7 +10,14 @@ import {
   fetchReportEvidenceMap,
   formatReportRemarksForEntry,
 } from "@/lib/rating/pythonData";
+import {
+  formatDdMmYyyy,
+  createStyledExcelWorkbook,
+  excelDownloadResponse,
+} from "@/lib/excelExport";
 import { logServerError } from "@/lib/serverLogger";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request) {
   let session = null;
@@ -21,34 +27,42 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const venue = searchParams.get("venue");
-    const raceDate = searchParams.get("raceDate");
+    const rawDateFrom = (searchParams.get("dateFrom") || "").trim();
+    const rawDateTo = (searchParams.get("dateTo") || "").trim();
+    const dateFrom = ISO_DATE_RE.test(rawDateFrom) ? rawDateFrom : "";
+    const dateTo = ISO_DATE_RE.test(rawDateTo) ? rawDateTo : "";
     const season = searchParams.get("season");
     const raceType = searchParams.get("raceType");
     const category = searchParams.get("category");
     const horseName = searchParams.get("horseName");
 
-    const selectedDates =
-      raceDate && raceDate !== "ALL"
-        ? raceDate
-            .split(",")
-            .map((s) => s.trim())
-            .filter((s) => s && s !== "ALL")
-        : [];
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return NextResponse.json(
+        { error: "From Date cannot be later than To Date." },
+        { status: 400 }
+      );
+    }
 
     // Only confirmed REVIEWED races
     const raceWhere = {
       status: "REVIEWED",
     };
     if (venue && venue !== "ALL") raceWhere.venue = venue;
-    if (selectedDates.length > 0) {
-      const parsedDates = selectedDates
-        .map((s) => new Date(s))
-        .filter((d) => !isNaN(d.getTime()));
-      if (parsedDates.length === 1) {
-        raceWhere.raceDate = parsedDates[0];
-      } else if (parsedDates.length > 1) {
-        raceWhere.raceDate = { in: parsedDates };
-      }
+    if (dateFrom && dateTo) {
+      raceWhere.raceDate = {
+        gte: new Date(`${dateFrom}T00:00:00.000Z`),
+        lte: new Date(`${dateTo}T23:59:59.999Z`),
+      };
+    } else if (dateFrom) {
+      raceWhere.raceDate = {
+        gte: new Date(`${dateFrom}T00:00:00.000Z`),
+        lte: new Date(`${dateFrom}T23:59:59.999Z`),
+      };
+    } else if (dateTo) {
+      raceWhere.raceDate = {
+        gte: new Date(`${dateTo}T00:00:00.000Z`),
+        lte: new Date(`${dateTo}T23:59:59.999Z`),
+      };
     }
     if (season && season !== "ALL") raceWhere.season = season;
     if (raceType && raceType !== "ALL") {
@@ -85,14 +99,7 @@ export async function GET(request) {
       ],
     });
 
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "BTC HRA Application";
-    workbook.created = new Date();
-
-    const sheet = workbook.addWorksheet("MIS Report");
-
-    // 29 Statutory Columns matching official standard
-    sheet.columns = [
+    const columns = [
       { header: "Venue", key: "venue", width: 10 },
       { header: "Race Date", key: "raceDate", width: 14 },
       { header: "Race Season", key: "raceSeason", width: 22 },
@@ -125,16 +132,14 @@ export async function GET(request) {
       { header: "Reason Explanation for decision", key: "reasonExplanation", width: 36 },
     ];
 
-    // Header styling
-    const headerRow = sheet.getRow(1);
-    headerRow.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
-    headerRow.fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FF12306B" }, // BTC Navy
-    };
-    headerRow.alignment = { vertical: "middle", horizontal: "center" };
-    headerRow.height = 24;
+    const { workbook, sheet } = createStyledExcelWorkbook({
+      creator: "BTC HRA Application",
+      sheetName: "MIS Report",
+      columns,
+      fontSize: 10,
+      headerAlignment: { vertical: "middle", horizontal: "center" },
+      headerHeight: 24,
+    });
 
     const evidenceRes = await fetchReportEvidenceMap(
       entries.map((e) => e.horse?.name).filter(Boolean),
@@ -189,7 +194,7 @@ export async function GET(request) {
         seq: exportRows.length,
         rowData: {
           venue: r.venue || "—",
-          raceDate: r.raceDate.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }),
+          raceDate: formatDdMmYyyy(r.raceDate),
           raceSeason: r.season || "—",
           raceType: r.raceType || "—",
           raceCategory: r.category || "—",
@@ -240,18 +245,25 @@ export async function GET(request) {
         if (mData.success && Array.isArray(mData.rows)) {
           const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
           for (const mr of mData.rows) {
-            const key = `${String(mr.raceDate || "").slice(0, 10)}|${String(mr.raceNo ?? "")}|${String(mr.horseName || "").trim().toUpperCase()}`;
+            const mrIsoDate = String(mr.raceDate || "").slice(0, 10);
+            const key = `${mrIsoDate}|${String(mr.raceNo ?? "")}|${String(mr.horseName || "").trim().toUpperCase()}`;
             if (dbExportKeys.has(key)) continue;
             if (venue && venue !== "ALL" && mr.venue !== venue) continue;
-            if (selectedDates.length > 0 && !selectedDates.includes(mr.raceDate)) continue;
+            if (dateFrom && dateTo) {
+              if (!mrIsoDate || mrIsoDate === "—" || mrIsoDate < dateFrom || mrIsoDate > dateTo) continue;
+            } else if (dateFrom) {
+              if (mrIsoDate !== dateFrom) continue;
+            } else if (dateTo) {
+              if (mrIsoDate !== dateTo) continue;
+            }
             if (season && season !== "ALL" && mr.raceSeason !== season) continue;
             if (raceType && raceType !== "ALL" && String(mr.raceType).toUpperCase() !== raceType.toUpperCase()) continue;
             if (category && category !== "ALL" && mr.raceCategory !== category) continue;
             if (searchHorse && !String(mr.horseName).toLowerCase().includes(searchHorse)) continue;
-            const mrDateObj = mr.raceDate && mr.raceDate !== "—" ? new Date(mr.raceDate) : null;
-            const mrDateFormatted = mrDateObj && !isNaN(mrDateObj.getTime())
-              ? mrDateObj.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" })
-              : (mr.raceDateFormatted || mr.raceDate);
+            const mrDateFormatted =
+              mr.raceDate && mr.raceDate !== "—"
+                ? formatDdMmYyyy(mr.raceDate, mr.raceDateFormatted || mr.raceDate)
+                : (mr.raceDateFormatted || mr.raceDate);
             exportRows.push({
               sortDateMs: parseSortDateMs(mr.raceDate || mr.raceDateFormatted),
               sortRaceNo: parseSortNum(mr.raceNo),
@@ -310,15 +322,10 @@ export async function GET(request) {
       sheet.addRow(item.rowData);
     }
 
-    const buffer = await workbook.xlsx.writeBuffer();
-
-    return new Response(buffer, {
-      status: 200,
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="HRA_MIS_Report_${new Date().toISOString().slice(0, 10)}.xlsx"`,
-      },
-    });
+    return excelDownloadResponse(
+      workbook,
+      `HRA_MIS_Report_${new Date().toISOString().slice(0, 10)}.xlsx`
+    );
   } catch (error) {
     logServerError({ route: "/api/mis/export", role: session?.role, status: error.status || 500, error });
     return NextResponse.json(

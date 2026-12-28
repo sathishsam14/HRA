@@ -477,7 +477,7 @@ def ack_pending_db_sync(
 ) -> int:
     """
     Acknowledges pending DB sync items.
-    CRITICAL (Ephemeral Disk rule): For Current Race files (fileType == 'RACE'),
+    For Current Race files (fileType == 'RACE'),
     moves the incoming file from incoming/current_race to processed/ ONLY AFTER
     PostgreSQL confirms rows were saved (status == 'PROCESSED').
     """
@@ -512,34 +512,68 @@ def ack_pending_db_sync(
             ack_status = status_by_sha[sha]
             if rec.get("fileType") == "RACE" and rec.get("storage_item"):
                 if ack_status in ("PROCESSED", "SKIPPED"):
-                    try:
-                        if st is None:
-                            st = storage or get_storage()
-                        item = StorageItem(**rec["storage_item"])
-                        st.move(item, FOLDER_PROCESSED)
-                        log_info(
-                            "INGEST",
-                            f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
-                            f"type=RACE status=ACCEPTED moved_to={FOLDER_PROCESSED}",
-                        )
-                    except FileNotFoundError:
-                        pass
-                    except Exception as e:
-                        log_error(
-                            "INGEST",
-                            f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
-                            f"type=RACE status=ERROR reason=Failed move to processed/: {e}",
-                        )
-                        remaining.append(rec)
-                        continue
-                    ingested_index[sha] = {
-                        "name": rec.get("fileName"),
-                        "role": "RACE",
-                        "status": "processed",
-                        "staged_path": rec.get("stagedPath"),
-                        "size": rec.get("size", 0),
-                        "at": datetime.now().isoformat(),
-                    }
+                    rec_dates = rec.get("dates") or []
+                    if not rec_dates and rec.get("stagedPath") and os.path.isfile(rec["stagedPath"]):
+                        try:
+                            df_tmp = validate_bwm_content(rec["stagedPath"])
+                            rec_dates = sorted(
+                                pd.to_datetime(df_tmp["racedate"], format="%d/%m/%Y", errors="coerce")
+                                .dropna()
+                                .dt.strftime("%Y-%m-%d")
+                                .unique()
+                                .tolist()
+                            )
+                        except Exception:
+                            rec_dates = []
+                    staged_rep_dir = _staged_reports_dir()
+                    has_unmerged_staged = any(
+                        os.path.isfile(os.path.join(staged_rep_dir, rd, f"{src}.docx"))
+                        for rd in rec_dates
+                        for src in ("starter", "vet", "incident", "stewards")
+                    )
+                    missing_for_race = get_missing_reports_by_date(rec_dates) if rec_dates else {}
+                    if rec_dates and (missing_for_race or has_unmerged_staged):
+                        ingested_index[sha] = {
+                            "name": rec.get("fileName"),
+                            "role": "RACE",
+                            "status": "awaiting_reports",
+                            "dates": rec_dates,
+                            "staged_path": rec.get("stagedPath"),
+                            "storage_item": rec.get("storage_item"),
+                            "folder": rec.get("folder") or FOLDER_INCOMING_RACE,
+                            "size": rec.get("size", 0),
+                            "at": datetime.now().isoformat(),
+                        }
+                    else:
+                        try:
+                            if st is None:
+                                st = storage or get_storage()
+                            item = StorageItem(**rec["storage_item"])
+                            st.move(item, FOLDER_PROCESSED)
+                            log_info(
+                                "INGEST",
+                                f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                                f"type=RACE status=ACCEPTED moved_to={FOLDER_PROCESSED}",
+                            )
+                        except FileNotFoundError:
+                            pass
+                        except Exception as e:
+                            log_error(
+                                "INGEST",
+                                f"file={rec.get('fileName')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                                f"type=RACE status=ERROR reason=Failed move to processed/: {e}",
+                            )
+                            remaining.append(rec)
+                            continue
+                        ingested_index[sha] = {
+                            "name": rec.get("fileName"),
+                            "role": "RACE",
+                            "status": "processed",
+                            "dates": rec_dates,
+                            "staged_path": rec.get("stagedPath"),
+                            "size": rec.get("size", 0),
+                            "at": datetime.now().isoformat(),
+                        }
                 elif ack_status == "FAILED":
                     try:
                         if st is None:
@@ -707,7 +741,7 @@ def run_folder_ingestion(
       3. Deduplicates by SHA-256 hash ONLY when local staged/master artifacts exist;
          otherwise rebuilds staged copies automatically from incoming/* after restart
       4. First fetch for master/reports moves/saves a copy into master/
-      5. Subsequent day reports stay in incoming/reports/* and stage locally until Stage 3 merge
+      5. Subsequent day reports stay in incoming/reports/* and stage locally until pre-rating merge
       6. Valid Current Race stays in incoming/current_race/ until ack_pending_db_sync confirms DB save
     """
     with _ingest_lock:
@@ -1008,8 +1042,7 @@ def run_folder_ingestion(
                                 })
                                 continue
 
-                            # EPHEMERAL DISK RULE: Stage day report locally, KEEP file in incoming/reports/*
-                            # until merged into master/ during Stage 3!
+                            # Stage day report locally and keep file in incoming/reports/* until pre-rating merge.
                             stage_paths: List[str] = []
                             for stage_key in new_dates:
                                 stage_day_dir = os.path.join(staged_rep_dir, stage_key)
@@ -1078,7 +1111,18 @@ def run_folder_ingestion(
                     size = os.path.getsize(dl_path)
 
                     existing_pending = pending_by_sha.get(sha)
-                    if existing_pending and existing_pending.get("stagedPath") and os.path.isfile(existing_pending["stagedPath"]):
+                    existing_race_rec = ingested_index.get(sha)
+                    if (
+                        existing_pending
+                        and existing_pending.get("stagedPath")
+                        and os.path.isfile(existing_pending["stagedPath"])
+                    ) or (
+                        isinstance(existing_race_rec, dict)
+                        and existing_race_rec.get("role") == "RACE"
+                        and existing_race_rec.get("status") in ("staged_pending_db", "awaiting_reports")
+                        and existing_race_rec.get("staged_path")
+                        and os.path.isfile(existing_race_rec["staged_path"])
+                    ):
                         skipped_count += 1
                         events.append({
                             "name": item.name,
@@ -1088,12 +1132,19 @@ def run_folder_ingestion(
                             "sha256": sha,
                             "size": size,
                             "movedTo": item.path,
-                            "message": "Already staged for DB sync (waiting in incoming/current_race until Postgres save).",
+                            "message": "Already staged for DB sync (kept in incoming/current_race until Postgres save and 4 report files are ready).",
                             "at": datetime.now().isoformat(),
                         })
                         continue
 
                     df_bwm = validate_bwm_content(dl_path)
+                    race_dates_iso = sorted(
+                        pd.to_datetime(df_bwm["racedate"], format="%d/%m/%Y", errors="coerce")
+                        .dropna()
+                        .dt.strftime("%Y-%m-%d")
+                        .unique()
+                        .tolist()
+                    )
                     staged_race_path = os.path.join(staged_race_dir, f"{sha}_{os.path.basename(item.name)}")
                     tmp_r = f"{staged_race_path}.tmp.{uuid.uuid4().hex}"
                     shutil.copy2(dl_path, tmp_r)
@@ -1106,6 +1157,7 @@ def run_folder_ingestion(
                         "size": size,
                         "status": "PROCESSED",
                         "rows": len(df_bwm),
+                        "dates": race_dates_iso,
                         "stagedPath": staged_race_path,
                         "storage_item": asdict(item),
                         "folder": item.folder,
@@ -1117,6 +1169,7 @@ def run_folder_ingestion(
                         "role": "RACE",
                         "status": "staged_pending_db",
                         "rows": len(df_bwm),
+                        "dates": race_dates_iso,
                         "staged_path": staged_race_path,
                         "storage_item": asdict(item),
                         "size": size,
@@ -1224,6 +1277,57 @@ def get_date_report_availability(race_dates: List[str]) -> Dict[str, Dict[str, D
                 per_src[src] = {"source": "missing", "message": NO_REPORT_LINES.get(src, NO_REPORT_LINE_TEXT)}
         availability[iso_d] = per_src
     return availability
+
+
+REPORT_DISPLAY_LABELS = {
+    "starter": "Starter",
+    "vet": "Veterinary",
+    "incident": "Incidence",
+    "stewards": "Stipe",
+}
+
+
+def get_missing_reports_by_date(race_dates: List[str]) -> Dict[str, List[str]]:
+    """Returns missing canonical report labels per ISO date using get_date_report_availability."""
+    availability = get_date_report_availability(race_dates)
+    missing: Dict[str, List[str]] = {}
+    for iso_d, per_src in availability.items():
+        labels = [
+            REPORT_DISPLAY_LABELS[src]
+            for src in ("starter", "vet", "incident", "stewards")
+            if per_src.get(src, {}).get("source") == "missing"
+        ]
+        if labels:
+            missing[iso_d] = labels
+    return missing
+
+
+def get_missing_meeting_report_files(race_dates: List[str]) -> List[str]:
+    """
+    Checks at the meeting/upload level whether each of the 4 report types exists for
+    the open race_dates:
+      - If every open date is already in master_<type>.docx -> present.
+      - Else, if at least one unmerged open date has a staged report -> file uploaded (present).
+      - Else -> that report file is missing/not uploaded.
+    """
+    clean_dates = sorted({str(d).strip()[:10] for d in (race_dates or []) if str(d).strip()})
+    if not clean_dates:
+        return []
+    availability = get_date_report_availability(clean_dates)
+    missing_files: List[str] = []
+    for src in ("starter", "vet", "incident", "stewards"):
+        unmerged_dates = [
+            d for d in clean_dates if availability.get(d, {}).get(src, {}).get("source") != "master"
+        ]
+        if not unmerged_dates:
+            continue
+        has_staged_file = any(
+            availability.get(d, {}).get(src, {}).get("source") == "current"
+            for d in unmerged_dates
+        )
+        if not has_staged_file:
+            missing_files.append(REPORT_DISPLAY_LABELS[src])
+    return missing_files
 
 
 def _day_ordinal(day_num: int) -> str:
@@ -1606,16 +1710,70 @@ def _merge_day_reports_into_master(
 def append_day_reports_to_master(
     race_date_str: str,
     on_reports_updated: Optional[Callable[[], None]] = None,
+    append_missing_no_report: bool = False,
 ) -> Dict[str, Any]:
     """
     Before rating runs for a race day: appends every PRESENT (staged) report type
-    for race_date_str to its master/<type>.docx, leaving missing types untouched.
+    for race_date_str to its master/<type>.docx. When append_missing_no_report=True,
+    writes the bold day heading + 'No ... report available for this date' line for
+    any date absent inside an uploaded report file.
     """
     return _merge_day_reports_into_master(
         race_date_str,
-        append_missing_no_report=False,
+        append_missing_no_report=append_missing_no_report,
         on_reports_updated=on_reports_updated,
     )
+
+
+def archive_ready_race_files(
+    storage: Optional[StorageBackend] = None,
+) -> int:
+    """
+    Moves awaiting_reports Current Race files from incoming/current_race to processed/
+    once all dates in the file exist in all 4 master reports (no missing reports).
+    """
+    with _ingest_lock:
+        index_path = _ingested_index_path()
+        ingested_index: Dict[str, Any] = _read_json(index_path, {})
+        if not isinstance(ingested_index, dict):
+            return 0
+        st: Optional[StorageBackend] = None
+        moved = 0
+        changed = False
+        for sha, rec in list(ingested_index.items()):
+            if not isinstance(rec, dict) or rec.get("role") != "RACE" or rec.get("status") != "awaiting_reports":
+                continue
+            rec_dates = rec.get("dates") or []
+            if rec_dates and get_missing_reports_by_date(rec_dates):
+                continue
+            s_item = rec.get("storage_item")
+            if s_item:
+                try:
+                    if st is None:
+                        st = storage or get_storage()
+                    st.move(StorageItem(**s_item), FOLDER_PROCESSED)
+                    log_info(
+                        "INGEST",
+                        f"file={rec.get('name')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                        f"type=RACE status=ACCEPTED moved_to={FOLDER_PROCESSED}",
+                    )
+                except FileNotFoundError:
+                    pass
+                except Exception as e:
+                    log_error(
+                        "INGEST",
+                        f"file={rec.get('name')} folder={rec.get('folder') or FOLDER_INCOMING_RACE} "
+                        f"type=RACE status=ERROR reason=Failed move to processed/: {e}",
+                    )
+                    continue
+            rec["status"] = "processed"
+            rec.pop("storage_item", None)
+            rec["archived_at"] = datetime.now().isoformat()
+            moved += 1
+            changed = True
+        if changed:
+            _atomic_write_json(index_path, ingested_index)
+        return moved
 
 
 def finalize_day_reports_in_master(

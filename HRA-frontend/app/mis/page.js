@@ -4,48 +4,30 @@ import { Suspense, useState, useEffect, useMemo, useCallback, useRef } from "rea
 import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
+import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry, removeCachedEntry } from "@/lib/clientCache";
+import {
+  getSignedChangeClass,
+  formatSignedChange,
+  getOrdinal,
+} from "@/lib/displayFormat";
 import {
   Search,
   RotateCcw,
   FileSpreadsheet,
-  FileText,
-  ChevronLeft,
-  ChevronRight,
   Info,
   Loader2,
 } from "lucide-react";
-
-function formatDisplayDate(dateStr) {
-  if (!dateStr || dateStr === "—") return "—";
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  } catch {
-    return dateStr;
-  }
-}
-
-function getOrdinal(n) {
-  const num = Number(n);
-  if (isNaN(num)) return "";
-  const s = ["th", "st", "nd", "rd"];
-  const v = num % 100;
-  return s[(v - 20) % 10] || s[v] || s[0];
-}
 
 function MisContent() {
   const { user } = useAuth();
   // Filter form state (draft inputs)
   const [filterVenue, setFilterVenue] = useState("");
-  const [filterDate, setFilterDate] = useState([]);
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
+  const [dateError, setDateError] = useState("");
   const [filterSeason, setFilterSeason] = useState("");
   const [filterType, setFilterType] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
@@ -54,7 +36,8 @@ function MisContent() {
   // Applied filter state for query
   const [appliedFilters, setAppliedFilters] = useState({
     venue: "",
-    raceDate: [],
+    dateFrom: "",
+    dateTo: "",
     season: "",
     raceType: "",
     category: "",
@@ -176,30 +159,6 @@ function MisContent() {
     );
   };
 
-  const paginationScrollRef = useRef(null);
-
-  // Auto-scroll the horizontal pagination track so the active page button remains centered.
-  // Using container.scrollTo directly ensures ONLY the pagination track scrolls,
-  // preventing ancestor containers, the table card, or the page from shifting.
-  useEffect(() => {
-    if (paginationScrollRef.current) {
-      const container = paginationScrollRef.current;
-      const activeBtn = container.querySelector(
-        `[data-page="${currentPage}"]`
-      );
-      if (activeBtn) {
-        const scrollTarget =
-          activeBtn.offsetLeft -
-          container.clientWidth / 2 +
-          activeBtn.clientWidth / 2;
-        container.scrollTo({
-          left: Math.max(0, scrollTarget),
-          behavior: "smooth",
-        });
-      }
-    }
-  }, [currentPage]);
-
   // Fetch MIS data with client-side caching (render cache immediately without blocking reload)
   const fetchMisData = useCallback(async (forceRefresh = false, retryAttempt = 0) => {
     if (retryTimerRef.current) {
@@ -213,9 +172,8 @@ function MisContent() {
     });
 
     if (appliedFilters.venue) params.set("venue", appliedFilters.venue);
-    if (Array.isArray(appliedFilters.raceDate) && appliedFilters.raceDate.length > 0) {
-      params.set("raceDate", appliedFilters.raceDate.join(","));
-    }
+    if (appliedFilters.dateFrom) params.set("dateFrom", appliedFilters.dateFrom);
+    if (appliedFilters.dateTo) params.set("dateTo", appliedFilters.dateTo);
     if (appliedFilters.season) params.set("season", appliedFilters.season);
     if (appliedFilters.raceType) params.set("raceType", appliedFilters.raceType);
     if (appliedFilters.category) params.set("category", appliedFilters.category);
@@ -333,9 +291,15 @@ function MisContent() {
   // Handle Search submit
   const handleSearch = (e) => {
     e?.preventDefault();
+    if (filterDateFrom && filterDateTo && filterDateFrom > filterDateTo) {
+      setDateError("From date cannot be later than To date.");
+      return;
+    }
+    setDateError("");
     setAppliedFilters({
       venue: filterVenue,
-      raceDate: filterDate,
+      dateFrom: filterDateFrom,
+      dateTo: filterDateTo,
       season: filterSeason,
       raceType: filterType,
       category: filterCategory,
@@ -348,14 +312,17 @@ function MisContent() {
   const handleReset = (e) => {
     e?.preventDefault();
     setFilterVenue("");
-    setFilterDate([]);
+    setFilterDateFrom("");
+    setFilterDateTo("");
+    setDateError("");
     setFilterSeason("");
     setFilterType("");
     setFilterCategory("");
     setFilterHorseName("");
     setAppliedFilters({
       venue: "",
-      raceDate: [],
+      dateFrom: "",
+      dateTo: "",
       season: "",
       raceType: "",
       category: "",
@@ -370,9 +337,8 @@ function MisContent() {
       setExporting(true);
       const params = new URLSearchParams();
       if (appliedFilters.venue) params.set("venue", appliedFilters.venue);
-      if (Array.isArray(appliedFilters.raceDate) && appliedFilters.raceDate.length > 0) {
-        params.set("raceDate", appliedFilters.raceDate.join(","));
-      }
+      if (appliedFilters.dateFrom) params.set("dateFrom", appliedFilters.dateFrom);
+      if (appliedFilters.dateTo) params.set("dateTo", appliedFilters.dateTo);
       if (appliedFilters.season) params.set("season", appliedFilters.season);
       if (appliedFilters.raceType) params.set("raceType", appliedFilters.raceType);
       if (appliedFilters.category) params.set("category", appliedFilters.category);
@@ -446,7 +412,7 @@ function MisContent() {
       <div className="space-y-6">
       <div className="xl:sticky xl:-top-5 z-20 xl:before:content-[''] xl:before:absolute xl:before:-top-[13px] xl:before:-inset-x-[1px] xl:before:h-[13px] xl:before:bg-[#F8FAFC] xl:before:pointer-events-none bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] p-4 sm:p-6 print:hidden">
         <form onSubmit={handleSearch}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 items-end">
             {/* Filter 1: Venue */}
             <div>
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
@@ -465,20 +431,37 @@ function MisContent() {
               />
             </div>
 
-            {/* Filter 2: Race date */}
+            {/* Filter 2a: From Date */}
             <div>
               <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
-                Race Date
+                From Date
               </label>
-              <FilterSelect
-                multiple
-                value={filterDate}
-                onChange={setFilterDate}
-                placeholder="All Dates"
-                ariaLabel="Race Date"
-                wrapperClassName="w-full"
-                buttonClassName="w-full h-11 xl:h-10 px-3"
-                options={filterOptions.dates.map((d) => ({ value: d, label: formatDisplayDate(d) }))}
+              <input
+                type="date"
+                aria-label="From Date"
+                value={filterDateFrom}
+                onChange={(e) => {
+                  setFilterDateFrom(e.target.value);
+                  if (dateError) setDateError("");
+                }}
+                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            {/* Filter 2b: To Date */}
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-1">
+                To Date
+              </label>
+              <input
+                type="date"
+                aria-label="To Date"
+                value={filterDateTo}
+                onChange={(e) => {
+                  setFilterDateTo(e.target.value);
+                  if (dateError) setDateError("");
+                }}
+                className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
               />
             </div>
 
@@ -569,6 +552,11 @@ function MisContent() {
               </button>
             </div>
           </div>
+          {dateError && (
+            <p className="mt-2 text-xs font-medium text-red-600" role="alert">
+              {dateError}
+            </p>
+          )}
         </form>
       </div>
 
@@ -611,7 +599,7 @@ function MisContent() {
         </div>
       </div>
 
-      {/* 3. Full-width Table: 27 Statutory Columns with Grouped Header Band */}
+      {/* 3. Full-width Table: 30 Statutory Columns with Grouped Header Band */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
         {/* Card Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -798,35 +786,12 @@ function MisContent() {
                   colSpan={30}
                   rows={3}
                 />
-              ) : syncError ? (
-                <tr>
-                  <td colSpan={30} className="px-6 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-red-600">{syncError}</p>
-                    <button
-                      type="button"
-                      onClick={() => fetchMisData(true, 0)}
-                      className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  </td>
-                </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td colSpan={30} className="px-6 py-12 text-center text-slate-500">
-                    <p className="text-sm font-semibold text-slate-700">No current races. Upload a race file.</p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Once races are reviewed and confirmed in the Rating Engine, their finalized decisions appear here in MIS.
-                    </p>
-                  </td>
-                </tr>
+              ) : syncError || rows.length === 0 ? (
+                <TableEmptyRows colSpan={30} rows={3} />
               ) : (
                 rows.map((h) => {
                   const isSelected = selectedRow?.id === h.id;
                   const isExpanded = expandedRowIds.has(h.id);
-                  const changeNum = parseFloat(String(h.finalChange).replace("+", ""));
-                  const isPositive = !isNaN(changeNum) && changeNum > 0;
-                  const isNegative = !isNaN(changeNum) && changeNum < 0;
 
                   return (
                     <tr
@@ -994,15 +959,7 @@ function MisContent() {
                       </td>
                       {/* 29. Rating Change */}
                       <td className={`px-3 py-2 whitespace-nowrap text-right tabular-nums font-bold ${isExpanded ? "align-top" : "align-middle"}`}>
-                        <span
-                          className={
-                            isPositive
-                              ? "text-[#166534]"
-                              : isNegative
-                              ? "text-[#991B1B]"
-                              : "text-[#64748B]"
-                          }
-                        >
+                        <span className={getSignedChangeClass(h.finalChange)}>
                           {h.finalChange}
                         </span>
                       </td>
@@ -1023,87 +980,42 @@ function MisContent() {
             topOffset="var(--hra-table-grouped-header-h)"
           />
         )}
+        {!loading && syncError && (
+          <TableEmptyOverlay topOffset="var(--hra-table-grouped-header-h)">
+            <p className="text-sm font-semibold text-red-600">{syncError}</p>
+            <button
+              type="button"
+              onClick={() => fetchMisData(true, 0)}
+              className="mt-3 px-3 py-1.5 bg-[#12306B] text-white text-xs font-semibold rounded-lg hover:bg-[#0E2452] transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </TableEmptyOverlay>
+        )}
+        {!loading && !syncError && rows.length === 0 && (
+          <TableEmptyOverlay topOffset="var(--hra-table-grouped-header-h)">
+            <p className="text-sm font-semibold text-slate-700">No current races. Upload a race file.</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Once races are reviewed and confirmed in the Rating Engine, their finalized decisions appear here in MIS.
+            </p>
+          </TableEmptyOverlay>
+        )}
         </div>
 
         {/* Server-side Pagination Bar */}
-        <div className="px-4 sm:px-6 py-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
-          <div className="flex-shrink-0">
-            Showing <strong>{rows.length > 0 ? startIndex + 1 : 0}</strong> to{" "}
-            <strong>{Math.min(startIndex + rows.length, totalCount)}</strong> of{" "}
-            <strong>{totalCount}</strong> entries
-          </div>
-
-          <div className="flex flex-wrap xl:flex-nowrap items-center justify-center sm:justify-end gap-3 sm:gap-4 w-full sm:w-auto flex-shrink-0">
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <span>Rows per page:</span>
-              <select
-                value={rowsPerPage}
-                onChange={(e) => {
-                  setRowsPerPage(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="h-11 xl:h-8 px-2 bg-white border border-[#CBD5E1] rounded text-xs text-slate-800 focus:outline-none"
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={75}>75</option>
-                <option value={100}>100</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage <= 1 || loading}
-                className="flex-shrink-0 min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
-                title="Previous page"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              {/* Fixed-width horizontal side-scroll track for page numbers */}
-              <div
-                ref={paginationScrollRef}
-                onWheel={(e) => {
-                  if (paginationScrollRef.current && e.deltaY !== 0) {
-                    paginationScrollRef.current.scrollLeft += e.deltaY;
-                  }
-                }}
-                className="flex items-center gap-1 overflow-x-auto w-[168px] sm:w-[260px] md:w-[320px] py-1 px-1 scroll-smooth flex-shrink-0"
-                style={{ scrollbarWidth: "thin", scrollbarColor: "#CBD5E1 transparent" }}
-              >
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNo) => (
-                  <button
-                    key={pageNo}
-                    data-page={pageNo}
-                    type="button"
-                    onClick={() => setCurrentPage(pageNo)}
-                    disabled={loading}
-                    className={`flex-shrink-0 min-w-[44px] h-11 xl:min-w-[28px] xl:h-7 px-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
-                      currentPage === pageNo
-                        ? "bg-[#12306B] text-white"
-                        : "border border-slate-300 text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    {pageNo}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage >= totalPages || loading}
-                className="flex-shrink-0 min-w-[44px] min-h-[44px] xl:min-w-0 xl:min-h-0 flex items-center justify-center p-1 rounded border border-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-50 cursor-pointer"
-                title="Next page"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          rowsPerPage={rowsPerPage}
+          totalCount={totalCount}
+          visibleCount={rows.length}
+          loading={loading}
+          onPageChange={setCurrentPage}
+          onRowsPerPageChange={(nextRows) => {
+            setRowsPerPage(nextRows);
+            setCurrentPage(1);
+          }}
+        />
       </div>
       </div>
 
@@ -1138,29 +1050,9 @@ function MisContent() {
                   {selectedRow.horseName} placed {selectedRow.placing}
                   {getOrdinal(selectedRow.placing)} at {selectedRow.venue} on {selectedRow.raceDateFormatted || selectedRow.raceDate}.
                   Recommended rating: {selectedRow.recommendedRating}, official ratified rating: {selectedRow.finalRating} (
-                  {(() => {
-                    const chgNum = parseFloat(String(selectedRow.finalChange).replace("+", ""));
-                    const isPos = !isNaN(chgNum) && chgNum > 0;
-                    const isNeg = !isNaN(chgNum) && chgNum < 0;
-                    const formatted = !isNaN(chgNum)
-                      ? isPos
-                        ? `+${chgNum}`
-                        : String(chgNum)
-                      : selectedRow.finalChange;
-                    return (
-                      <span
-                        className={`font-bold tabular-nums ${
-                          isPos
-                            ? "text-[#166534]"
-                            : isNeg
-                            ? "text-[#991B1B]"
-                            : "text-[#64748B]"
-                        }`}
-                      >
-                        {formatted}
-                      </span>
-                    );
-                  })()}
+                  <span className={`font-bold tabular-nums ${getSignedChangeClass(selectedRow.finalChange)}`}>
+                    {formatSignedChange(selectedRow.finalChange)}
+                  </span>
                   ).
                 </p>
               </div>

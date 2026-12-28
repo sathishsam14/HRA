@@ -4,6 +4,8 @@ import re
 from typing import Dict, Tuple
 import pandas as pd
 
+from log_helper import log_warn
+
 # Standard BSM (Master History) — 22 columns in exact positional order
 STANDARD_BSM_COLUMNS: Tuple[str, ...] = (
     "venue",
@@ -119,7 +121,7 @@ def _read_first_excel_sheet(path: str) -> pd.DataFrame:
         sheets = workbook.sheet_names or []
         if len(sheets) > 1:
             ignored = ", ".join(repr(name) for name in sheets[1:])
-            print(f"⚠️ [EXCEL] {path}: reading first sheet {sheets[0]!r}; ignored other sheets: {ignored}")
+            log_warn("EXCEL", f"{path}: reading first sheet {sheets[0]!r}; ignored other sheets: {ignored}")
     return pd.read_excel(path, sheet_name=0)
 
 

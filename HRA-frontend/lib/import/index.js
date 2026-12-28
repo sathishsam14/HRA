@@ -381,8 +381,6 @@ async function parseExcelRows(buffer, fileType = "RACE", fileName = "") {
     });
   }
 
-  const skippedDesc = sheetsSkipped.length > 0 ? sheetsSkipped.join(", ") : "none";
-  console.log(`📋 [PARSER:EXCEL] Sheet used: "${sheetNameUsed}". Sheets skipped: [${skippedDesc}]. Data rows read: ${rows.length}.`);
 
   if (rows.length === 0) {
     throw new Error(`Validation failed: The first sheet "${sheetNameUsed}" contains no data rows.`);

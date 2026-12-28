@@ -6,8 +6,9 @@ import ProtectedPage from "@/components/ProtectedPage";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/AuthContext";
 import { FileText, AlertTriangle, Activity } from "lucide-react";
-import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows } from "@/components/TableLoading";
+import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingRows, TableEmptyOverlay, TableEmptyRows } from "@/components/TableLoading";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
+import { formatDisplayDate } from "@/lib/displayFormat";
 
 function DashboardContent() {
   const { user } = useAuth();
@@ -353,14 +354,7 @@ function DashboardContent() {
                   {loading ? (
                     <TableLoadingRows colSpan={6} rows={3} />
                   ) : waitingRaces.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
-                        <div className="flex flex-col items-center justify-center py-2">
-                          <p className="text-sm font-semibold text-slate-700">No current races available.</p>
-                          <p className="text-xs text-slate-400 mt-0.5">Incoming race cards awaiting handicapper review will appear here once ingested.</p>
-                        </div>
-                      </td>
-                    </tr>
+                    <TableEmptyRows colSpan={6} rows={3} />
                   ) : (
                     waitingRaces.map((race) => (
                       <tr key={race.id} className="group h-[var(--hra-table-row-h)] hover:bg-[#F8FAFC] transition-colors">
@@ -386,6 +380,14 @@ function DashboardContent() {
               </table>
             </div>
             {loading && <TableLoadingOverlay message="Checking storage & loading races..." />}
+            {!loading && waitingRaces.length === 0 && (
+              <TableEmptyOverlay>
+                <div className="flex flex-col items-center justify-center py-2">
+                  <p className="text-sm font-semibold text-slate-700">No current races available.</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Incoming race cards awaiting handicapper review will appear here once ingested.</p>
+                </div>
+              </TableEmptyOverlay>
+            )}
           </div>
         </div>
 
@@ -452,7 +454,7 @@ function DashboardContent() {
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 ml-5">
-                        {file.sizeKb} KB · {new Date(file.uploadedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })} · {file.fileType}
+                        {file.sizeKb} KB · {formatDisplayDate(file.uploadedAt)} · {file.fileType}
                       </div>
                     </div>
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0] flex-shrink-0">

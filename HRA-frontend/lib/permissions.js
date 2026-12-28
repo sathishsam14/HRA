@@ -23,14 +23,11 @@ export const PERMISSIONS = {
   VIEW_MIS: ALL_ROLES,
   VIEW_AUDIT: ALL_ROLES,
   EXPORT_REPORTS: ALL_ROLES,
-  MANAGE_USERS_SETTINGS: [ROLES.ADMIN],
 };
 
 const ROUTE_PERMISSIONS = [
-  { path: "/api/admin", roles: PERMISSIONS.MANAGE_USERS_SETTINGS, permission: "MANAGE_USERS_SETTINGS" },
   { path: "/api/rating-engine/override", roles: PERMISSIONS.OVERRIDE_RATING, permission: "OVERRIDE_RATING" },
   { path: "/api/rating-engine/submit", roles: PERMISSIONS.SUBMIT_RACE, permission: "SUBMIT_RACE" },
-  { path: "/api/rating-engine/re-rate", roles: PERMISSIONS.GENERATE_RATINGS, permission: "GENERATE_RATINGS" },
   { path: "/api/rating-engine/export", roles: PERMISSIONS.EXPORT_REPORTS, permission: "EXPORT_REPORTS" },
   { path: "/api/rating-engine/races", roles: PERMISSIONS.VIEW_RATING_ENGINE, permission: "VIEW_RATING_ENGINE" },
   { path: "/api/mis/export", roles: PERMISSIONS.EXPORT_REPORTS, permission: "EXPORT_REPORTS" },
@@ -38,7 +35,6 @@ const ROUTE_PERMISSIONS = [
   { path: "/api/audit/export", roles: PERMISSIONS.EXPORT_REPORTS, permission: "EXPORT_REPORTS" },
   { path: "/api/audit", roles: PERMISSIONS.VIEW_AUDIT, permission: "VIEW_AUDIT" },
   { path: "/api/dashboard/stats", roles: PERMISSIONS.VIEW_DASHBOARD, permission: "VIEW_DASHBOARD" },
-  { path: "/api/model-info", roles: PERMISSIONS.VIEW_RATING_ENGINE, permission: "VIEW_RATING_ENGINE" },
   { path: "/api/auth/logout", roles: ALL_ROLES, permission: "AUTHENTICATED" },
   { path: "/api/auth/me", roles: ALL_ROLES, permission: "AUTHENTICATED" },
   { path: "/dashboard", roles: PERMISSIONS.VIEW_DASHBOARD, permission: "VIEW_DASHBOARD" },
