@@ -10,7 +10,7 @@ import { TableProgressBar, TableUpdatedBadge, TableLoadingOverlay, TableLoadingR
 import TablePagination from "@/components/TablePagination";
 import FilterSelect from "@/components/FilterSelect";
 import { buildUserCacheKey, getCachedEntry, setCachedEntry } from "@/lib/clientCache";
-import { formatDisplayDate } from "@/lib/displayFormat";
+import { formatDisplayDate, getTodayIstIsoDate } from "@/lib/displayFormat";
 import { formatIST } from "@/lib/auditLog";
 import {
   Lock,
@@ -102,6 +102,7 @@ function AuditContent() {
   const [filterUserId, setFilterUserId] = useState("ALL");
   const [filterStartDate, setFilterStartDate] = useState("");
   const [filterEndDate, setFilterEndDate] = useState("");
+  const [dateError, setDateError] = useState("");
   const [filterSearch, setFilterSearch] = useState("");
   const [filterDistance, setFilterDistance] = useState("ALL");
   const [filterRaceNo, setFilterRaceNo] = useState("ALL");
@@ -253,6 +254,12 @@ function AuditContent() {
     fetchAuditData();
   }, [fetchAuditData]);
 
+  const todayIsoDate = getTodayIstIsoDate();
+  const hasActiveDateFilter = Boolean(
+    filterStartDate || filterEndDate || appliedFilters.startDate || appliedFilters.endDate
+  );
+  const isAuditDateDisabled = loading || (!hasActiveDateFilter && entries.length === 0);
+
   // Tab switch for Admin
   const handleTabChange = (nextTab) => {
     if (!isAdmin || nextTab === activeTab) return;
@@ -260,6 +267,7 @@ function AuditContent() {
     setSelectedEntryId(null);
     setCurrentPage(1);
     setFilterAction("ALL");
+    setDateError("");
     setAppliedFilters((prev) => ({
       ...prev,
       action: "ALL",
@@ -269,6 +277,15 @@ function AuditContent() {
   // Apply filters
   const handleSearch = (e) => {
     e?.preventDefault();
+    if ((filterStartDate && filterStartDate > todayIsoDate) || (filterEndDate && filterEndDate > todayIsoDate)) {
+      setDateError("Future dates cannot be selected.");
+      return;
+    }
+    if (filterStartDate && filterEndDate && filterStartDate > filterEndDate) {
+      setDateError("From date cannot be later than To date.");
+      return;
+    }
+    setDateError("");
     setAppliedFilters({
       action: isAdmin ? filterAction : "ALL",
       userId: isAdmin ? filterUserId : "ALL",
@@ -287,6 +304,7 @@ function AuditContent() {
     setFilterUserId("ALL");
     setFilterStartDate("");
     setFilterEndDate("");
+    setDateError("");
     setFilterSearch("");
     setFilterDistance("ALL");
     setFilterRaceNo("ALL");
@@ -479,9 +497,20 @@ function AuditContent() {
                   </label>
                   <input
                     type="date"
+                    aria-label="From Date"
                     value={filterStartDate}
-                    onChange={(e) => setFilterStartDate(e.target.value)}
-                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    max={todayIsoDate}
+                    disabled={isAuditDateDisabled}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && val > todayIsoDate) {
+                        setDateError("Future dates cannot be selected.");
+                        return;
+                      }
+                      setFilterStartDate(val);
+                      if (dateError) setDateError("");
+                    }}
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -492,9 +521,20 @@ function AuditContent() {
                   </label>
                   <input
                     type="date"
+                    aria-label="To Date"
                     value={filterEndDate}
-                    onChange={(e) => setFilterEndDate(e.target.value)}
-                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    max={todayIsoDate}
+                    disabled={isAuditDateDisabled}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && val > todayIsoDate) {
+                        setDateError("Future dates cannot be selected.");
+                        return;
+                      }
+                      setFilterEndDate(val);
+                      if (dateError) setDateError("");
+                    }}
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -540,9 +580,20 @@ function AuditContent() {
                   </label>
                   <input
                     type="date"
+                    aria-label="From Date"
                     value={filterStartDate}
-                    onChange={(e) => setFilterStartDate(e.target.value)}
-                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    max={todayIsoDate}
+                    disabled={isAuditDateDisabled}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && val > todayIsoDate) {
+                        setDateError("Future dates cannot be selected.");
+                        return;
+                      }
+                      setFilterStartDate(val);
+                      if (dateError) setDateError("");
+                    }}
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -553,9 +604,20 @@ function AuditContent() {
                   </label>
                   <input
                     type="date"
+                    aria-label="To Date"
                     value={filterEndDate}
-                    onChange={(e) => setFilterEndDate(e.target.value)}
-                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    max={todayIsoDate}
+                    disabled={isAuditDateDisabled}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && val > todayIsoDate) {
+                        setDateError("Future dates cannot be selected.");
+                        return;
+                      }
+                      setFilterEndDate(val);
+                      if (dateError) setDateError("");
+                    }}
+                    className="w-full h-11 xl:h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -637,6 +699,11 @@ function AuditContent() {
                   </button>
                 </div>
               </div>
+            )}
+            {dateError && (
+              <p className="mt-2 text-xs font-medium text-red-600" role="alert">
+                {dateError}
+              </p>
             )}
           </form>
         </div>

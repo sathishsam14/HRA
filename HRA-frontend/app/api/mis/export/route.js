@@ -15,6 +15,7 @@ import {
   createStyledExcelWorkbook,
   excelDownloadResponse,
 } from "@/lib/excelExport";
+import { getTodayIstIsoDate } from "@/lib/displayFormat";
 import { logServerError } from "@/lib/serverLogger";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -36,6 +37,13 @@ export async function GET(request) {
     const category = searchParams.get("category");
     const horseName = searchParams.get("horseName");
 
+    const todayIso = getTodayIstIsoDate();
+    if ((dateFrom && dateFrom > todayIso) || (dateTo && dateTo > todayIso)) {
+      return NextResponse.json(
+        { error: "Future dates cannot be selected." },
+        { status: 400 }
+      );
+    }
     if (dateFrom && dateTo && dateFrom > dateTo) {
       return NextResponse.json(
         { error: "From Date cannot be later than To Date." },
@@ -43,9 +51,12 @@ export async function GET(request) {
       );
     }
 
-    // Only confirmed REVIEWED races
+    // Only confirmed REVIEWED races up to the current date
     const raceWhere = {
       status: "REVIEWED",
+      raceDate: {
+        lte: new Date(`${todayIso}T23:59:59.999Z`),
+      },
     };
     if (venue && venue !== "ALL") raceWhere.venue = venue;
     if (dateFrom && dateTo) {
@@ -246,6 +257,7 @@ export async function GET(request) {
           const searchHorse = horseName ? horseName.trim().toLowerCase() : "";
           for (const mr of mData.rows) {
             const mrIsoDate = String(mr.raceDate || "").slice(0, 10);
+            if (mrIsoDate && mrIsoDate !== "—" && mrIsoDate > todayIso) continue;
             const key = `${mrIsoDate}|${String(mr.raceNo ?? "")}|${String(mr.horseName || "").trim().toUpperCase()}`;
             if (dbExportKeys.has(key)) continue;
             if (venue && venue !== "ALL" && mr.venue !== venue) continue;

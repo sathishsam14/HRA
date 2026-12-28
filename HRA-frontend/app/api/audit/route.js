@@ -12,6 +12,7 @@ import {
   formatIST,
   parseIstDateBoundary,
 } from "@/lib/auditLog";
+import { getTodayIstIsoDate } from "@/lib/displayFormat";
 import { logServerError } from "@/lib/serverLogger";
 
 function formatDateOnly(dateObj) {
@@ -98,16 +99,27 @@ export async function GET(request) {
       }
     }
 
-    // Date range filter (in IST)
+    // Date range filter (in IST), capped at the current date
+    const todayIso = getTodayIstIsoDate();
+    const todayEnd = parseIstDateBoundary(todayIso, true);
+    if ((startDate && startDate > todayIso) || (endDate && endDate > todayIso)) {
+      return NextResponse.json(
+        { error: "Future dates cannot be selected." },
+        { status: 400 }
+      );
+    }
+    const atFilter = {};
     if (startDate || endDate) {
-      const atFilter = {};
       const s = parseIstDateBoundary(startDate, false);
       const e = parseIstDateBoundary(endDate, true);
       if (s) atFilter.gte = s;
-      if (e) atFilter.lte = e;
-      if (Object.keys(atFilter).length > 0) {
-        where.AND.push({ at: atFilter });
-      }
+      if (e) atFilter.lte = todayEnd && e > todayEnd ? todayEnd : e;
+    }
+    if (!atFilter.lte && todayEnd) {
+      atFilter.lte = todayEnd;
+    }
+    if (Object.keys(atFilter).length > 0) {
+      where.AND.push({ at: atFilter });
     }
 
     // User filter
