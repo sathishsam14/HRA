@@ -140,7 +140,7 @@ export async function GET(request) {
         searchTerm
     );
 
-    const [allUsers, allRaces] = await Promise.all([
+    const [allUsers, allRaces, overrideRaceLogs] = await Promise.all([
       db.user.findMany({
         select: { id: true, name: true, role: true },
         orderBy: { name: "asc" },
@@ -148,18 +148,39 @@ export async function GET(request) {
       db.race.findMany({
         select: { raceDate: true, raceNo: true, distance: true },
       }),
+      db.auditLog.findMany({
+        where: { action: AUDIT_ACTIONS.OVERRIDE },
+        select: { before: true, after: true },
+      }),
     ]);
 
     const raceDistanceMap = new Map();
     const distanceSet = new Set();
+    const raceNoSet = new Set();
     for (const r of allRaces) {
+      if (r.raceNo != null) {
+        const rNum = Number(r.raceNo);
+        if (Number.isInteger(rNum) && rNum > 0) {
+          raceNoSet.add(rNum);
+        }
+      }
       if (r.distance != null) {
         distanceSet.add(r.distance);
         const key = `${r.raceDate.toISOString().slice(0, 10)}_${r.raceNo}`;
         raceDistanceMap.set(key, r.distance);
       }
     }
+    for (const log of overrideRaceLogs) {
+      const rawNo = log.after?.raceNo ?? log.before?.raceNo;
+      if (rawNo != null) {
+        const rNum = Number(rawNo);
+        if (Number.isInteger(rNum) && rNum > 0) {
+          raceNoSet.add(rNum);
+        }
+      }
+    }
     const availableDistances = Array.from(distanceSet).sort((a, b) => a - b);
+    const availableRaceNos = Array.from(raceNoSet).sort((a, b) => a - b);
 
     let totalCount = 0;
     let logs = [];
@@ -471,7 +492,7 @@ export async function GET(request) {
       filters: {
         users: allUsers,
         availableDistances,
-        availableRaceNos: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        availableRaceNos,
         actions: isAdmin ? ACTION_FILTER_OPTIONS : [{ value: AUDIT_ACTIONS.OVERRIDE, label: "Override" }],
       },
       rows,

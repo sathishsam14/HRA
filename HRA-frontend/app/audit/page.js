@@ -109,6 +109,7 @@ function AuditContent() {
   const [filterHorseName, setFilterHorseName] = useState("");
 
   const [availableDistances, setAvailableDistances] = useState([]);
+  const [availableRaceNos, setAvailableRaceNos] = useState([]);
   const [availableUsers, setAvailableUsers] = useState([]);
 
   // Applied filter state
@@ -205,6 +206,9 @@ function AuditContent() {
       if (Array.isArray(cached.data.filters?.availableDistances)) {
         setAvailableDistances(cached.data.filters.availableDistances);
       }
+      if (Array.isArray(cached.data.filters?.availableRaceNos)) {
+        setAvailableRaceNos(cached.data.filters.availableRaceNos);
+      }
       if (Array.isArray(cached.data.filters?.users)) {
         setAvailableUsers(cached.data.filters.users);
       }
@@ -227,6 +231,9 @@ function AuditContent() {
       setTotalPages(data.pagination?.totalPages || 1);
       if (Array.isArray(data.filters?.availableDistances)) {
         setAvailableDistances(data.filters.availableDistances);
+      }
+      if (Array.isArray(data.filters?.availableRaceNos)) {
+        setAvailableRaceNos(data.filters.availableRaceNos);
       }
       if (Array.isArray(data.filters?.users)) {
         setAvailableUsers(data.filters.users);
@@ -658,7 +665,7 @@ function AuditContent() {
                     buttonClassName="w-full h-11 xl:h-10 px-3"
                     options={[
                       { value: "ALL", label: "All Races" },
-                      ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((no) => ({
+                      ...availableRaceNos.map((no) => ({
                         value: String(no),
                         label: `Race ${no}`,
                       })),
